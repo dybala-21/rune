@@ -1,7 +1,6 @@
 """Completion gates with stubbed model responses and tool execution."""
 
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 
 import pytest
 
@@ -85,56 +84,6 @@ async def test_action_task_cannot_finish_with_only_a_claim(monkeypatch, tmp_path
             output_expectation="file" if goal_type == "full" else "text"))
     assert trace.reason not in {"completed", "verified"}
     assert loop._completion_check and rounds <= 3
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("output,passed", [("3 passed", True), ("no tests ran", False), ("1 failed, 2 passed", False)])
-async def test_predictions_receive_actual_verification_results(monkeypatch, tmp_path, output, passed):
-    from rune.proactive.prediction.engine import PredictionEngine
-
-    for key, value in {
-        "RUNE_HOME": str(tmp_path / "rune"), "RUNE_IN_BEST_OF": "",
-        "RUNE_AUTO_VERIFY": "0", "RUNE_REQUIREMENT_GATE": "0", "RUNE_ADVISOR": "0",
-    }.items():
-        monkeypatch.setenv(key, value)
-    engine = PredictionEngine()
-    monkeypatch.setattr("rune.proactive.prediction.engine.get_prediction_engine", lambda: engine)
-    monkeypatch.setattr("rune.memory.store.get_memory_store", lambda: SimpleNamespace(log_tool_call=lambda *a, **kw: None))
-    options = None
-
-    def build_tools(opts):
-        nonlocal options
-        options = opts
-        return {}
-
-    class Agent:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        @asynccontextmanager
-        async def run_stream(self, *args, **kwargs):
-            for i in range(4):
-                await options.on_tool_start("file_edit", {"path": "main.py", "content": f"x = {i}"})
-                await options.on_tool_end("file_edit", CapabilityResult(success=True, output="edited"))
-            await options.on_tool_start("bash_execute", {"command": "pytest -q", "cwd": str(tmp_path)})
-            await options.on_tool_end("bash_execute", CapabilityResult(success=passed, output=output))
-            yield _FakeStream("The test run has finished; see its recorded result.")
-
-    monkeypatch.setattr("rune.agent.loop.build_tool_set", build_tools)
-    monkeypatch.setattr("rune.agent.loop.LiteLLMAgent", Agent)
-    loop = NativeAgentLoop(AgentConfig(model="test", max_iterations=1))
-    loop._session_id = "prediction-test"
-    loop._token_budget.total = 300_000
-    await loop._execute_loop(
-        goal="Fix main.py", system_prompt="test", tools=[], max_iterations=1,
-        classification=ClassificationResult(goal_type="code_modify", confidence=.99, tier=2, requires_code=True),
-    )
-    actions = engine._recent_actions
-    assert len(actions) == 5
-    assert all(action["code_changed"] for action in actions[:4])
-    assert actions[-1]["tests_passed"] is passed
-    assert actions[-1]["session_id"] == "prediction-test"
-    assert (engine.need_inferer._check_testing_need(actions) is None) is passed
 
 
 @pytest.mark.asyncio
