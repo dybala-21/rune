@@ -109,7 +109,6 @@ class AgentLoopController:
         self._proactive_session_count = 0  # total shown this session
         self._proactive_last_shown: float = 0.0  # monotonic timestamp
         self._proactive_cooldown_until: float = 0.0  # monotonic timestamp
-        self._last_user_input_time: float = time.monotonic()
         self._pending_suggestion_context: str = ""  # injected into next goal
         self._pending_suggestion_source: str = ""  # source type of pending suggestion
 
@@ -118,7 +117,6 @@ class AgentLoopController:
     _PROACTIVE_MIN_INTERVAL = 600.0  # 10 minutes between suggestions
     _PROACTIVE_TICK_INTERVAL = 60.0  # evaluation cycle
     _PROACTIVE_COOLDOWN_SECS = 1800.0  # 30 min cooldown after 2 dismissals
-    _PROACTIVE_IDLE_THRESHOLD = 180.0  # 3 min idle before "stuck?" suggestion
     _PROACTIVE_POST_TASK_DELAY = 3.0   # seconds after task completion
 
     def _ensure_proactive_started(self) -> None:
@@ -191,47 +189,11 @@ class AgentLoopController:
             return
 
         try:
-            from dataclasses import asdict
-
-            from rune.proactive.context import ContextGatherer
             from rune.proactive.engine import get_proactive_engine
             from rune.proactive.formatter import format_suggestion
 
             engine = get_proactive_engine()
-            gatherer = ContextGatherer()
-            awareness = await gatherer.gather()
-            ctx = asdict(awareness)
-
-            # Enrich with prediction + action data
-            try:
-                from rune.proactive.prediction.engine import get_prediction_engine
-                pred = get_prediction_engine()
-                recent_actions = getattr(pred, '_recent_actions', [])
-                if recent_actions:
-                    ctx["recent_actions"] = recent_actions[-20:]
-                    ctx["error_count"] = sum(
-                        1 for a in recent_actions[-20:]
-                        if not a.get("success", True)
-                    )
-                    history = pred.behavior_predictor._history
-                    if len(history) >= 2:
-                        repeated = 0
-                        last = history[-1]
-                        for t in reversed(history[:-1]):
-                            if t == last:
-                                repeated += 1
-                            else:
-                                break
-                        ctx["repeated_commands"] = repeated
-            except Exception:
-                pass
-
-            # Add idle detection
-            idle_secs = now - self._last_user_input_time
-            if idle_secs >= self._PROACTIVE_IDLE_THRESHOLD:
-                ctx["idle_seconds"] = idle_secs
-
-            suggestions = await engine.evaluate(ctx)
+            suggestions = await engine.evaluate({})
 
             for s in suggestions:
                 title_key = s.title.lower().strip()
@@ -506,9 +468,6 @@ class AgentLoopController:
         if self._task is not None and not self._task.done():
             log.warning("agent_loop_already_running")
             return
-
-        # Track user input time for idle detection
-        self._last_user_input_time = time.monotonic()
 
         # Lazily start proactive loop on first interaction
         self._ensure_proactive_started()

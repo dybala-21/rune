@@ -1842,7 +1842,6 @@ class NativeAgentLoop(EventEmitter):
                 {"role": "tool", "content": (result.metadata or {}).get("final_url", "") if cap_name == "web_fetch" else ""},
             ]))
             self._test_claim_gate.observe(cap_name, _last_tool_params, result)
-            previous_write = self._verification.last_write
             self._last_activity = time.monotonic()
             if any((result.metadata or {}).get(key) for key in ("replayed", "cached")):
                 # Nothing was sent again; drop the placeholder this call opened.
@@ -1996,7 +1995,7 @@ class NativeAgentLoop(EventEmitter):
                 evidence.browser_reads += int(result.success)
                 web_grounding.observe(cap_name, _last_tool_params, result)
 
-            # Predictions use the same fresh-check evidence as completion.
+            # The tool sequences RUNE runs, for /learning's patterns (rune/ui/app.py).
             if not _ephemeral:
                 try:
                     from rune.proactive.prediction.engine import get_prediction_engine
@@ -2006,19 +2005,6 @@ class NativeAgentLoop(EventEmitter):
                         pred_eng.behavior_predictor.record_tool_call(
                             _tool_key(cap_name, _last_tool_params)
                         )
-                    pred_eng._recent_actions.append(
-                        {
-                            "type": "tool",
-                            "tool": cap_name,
-                            "success": result.success,
-                            "session_id": self._session_id,
-                            "workspace": self._workspace_root,
-                            "code_changed": result.success and self._verification.last_write > previous_write,
-                            "tests_passed": self._verification.tests_passed_after_edit is True,
-                        }
-                    )
-                    if len(pred_eng._recent_actions) > 50:
-                        pred_eng._recent_actions = pred_eng._recent_actions[-50:]
                 except Exception as exc:
                     log.debug("prediction_record_failed", error=str(exc)[:200])
 
