@@ -62,7 +62,7 @@ async def test_proactive_accept_dismiss_and_restart(live_model, live_report, tmp
         ]})
         accepted, dismissed = suggestions[:2]
         assert not results
-        transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 54321))
+        transport = httpx.ASGITransport(app=app, client=("127.0.0.1", 54321), base_url="http://127.0.0.1")
         async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
             pending = (await client.get("/api/v1/proactive/suggestions")).json()["pendingSuggestions"]
             assert {accepted.id, dismissed.id} <= {s["id"] for s in pending}

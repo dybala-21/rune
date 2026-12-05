@@ -159,7 +159,7 @@ def test_routes_authenticate_and_validate_before_sending(connection, monkeypatch
     app.include_router(azure_router(TokenAuthDependency()))
     with TestClient(app, client=("203.0.113.10", 1234)) as client:
         assert client.post("/api/v1/azure/models", json={"endpoint": BASE}).status_code == 401
-    with TestClient(app, client=("127.0.0.1", 1234)) as client:
+    with TestClient(app, client=("127.0.0.1", 1234), base_url="http://127.0.0.1") as client:
         assert client.post("/api/v1/azure/models", json={"endpoint": BASE}, headers={"origin": "https://evil.test"}).status_code == 401
         assert client.post("/api/v1/azure/test", json={"endpoint": BASE, "deployment": "bad/path"}).status_code == 422
         assert not calls

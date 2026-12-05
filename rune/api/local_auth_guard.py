@@ -17,6 +17,9 @@ def _is_loopback_host(raw_host: str | None) -> bool:
     if not raw_host:
         return False
     normalized = raw_host.strip().lower()
+    # "::1" would lose its last group to the port stripping below.
+    if normalized in LOOPBACK_HOSTS:
+        return True
     # Strip port if present (e.g. "127.0.0.1:8000")
     if ":" in normalized and not normalized.startswith("["):
         # Could be host:port - check if it's IPv6 first
@@ -54,6 +57,10 @@ def is_trusted_local_bypass_request(
     """Determine if a request qualifies for the localhost admin bypass.
 
     Rules:
+    - The Host header must name this machine's loopback at this port. A page on
+      another name whose DNS now points at 127.0.0.1 (DNS rebinding) is
+      same-origin to itself, and its GETs carry no Origin, and no Referer when it
+      asks for none; only the name it used tells it apart.
     - If ``sec-fetch-site`` is ``cross-site``, deny immediately.
     - CLI/curl calls (no Origin/Referer) are allowed.
     - Browser calls must have loopback Origin and Referer.
@@ -65,6 +72,10 @@ def is_trusted_local_bypass_request(
     Returns:
         ``True`` if the request is trusted.
     """
+    host = (headers.get("host") or "").strip()
+    if not host or not _is_trusted_browser_source(f"http://{host}", expected_port):
+        return False
+
     sec_fetch_site = (headers.get("sec-fetch-site") or "").strip().lower()
     if sec_fetch_site and sec_fetch_site not in ("same-origin", "same-site", "none"):
         return False

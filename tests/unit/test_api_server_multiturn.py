@@ -168,7 +168,7 @@ def client(isolated_wiring, monkeypatch, tmp_path):
 
     app = create_app()
     # Loopback client address so the localhost auth bypass applies.
-    with TestClient(app, client=("127.0.0.1", 50000)) as tc:
+    with TestClient(app, client=("127.0.0.1", 50000), base_url="http://127.0.0.1") as tc:
         yield tc
 
 
@@ -454,7 +454,7 @@ def test_ndjson_question_waits_for_a_real_user_response(question_flow):
 
 def test_websocket_can_answer_a_web_question(question_flow):
     client, frames, answers = question_flow
-    with client.websocket_connect("/ws") as ws:
+    with client.websocket_connect("ws://127.0.0.1/ws") as ws:
         assert ws.receive_json()["event"] == "connected"
         client.post("/api/message", json={"text": "websocket question", "sessionId": "websocket-question"})
         assert _wait_for(lambda: any(event == "question" for event, _ in frames))

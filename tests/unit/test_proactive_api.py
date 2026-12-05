@@ -20,7 +20,7 @@ def api(tmp_path, monkeypatch):
     monkeypatch.setattr("rune.memory.store.get_memory_store", lambda: store)
     app = FastAPI()
     app.include_router(router, prefix="/api/v1")
-    with TestClient(app, client=("127.0.0.1", 54321)) as client:
+    with TestClient(app, client=("127.0.0.1", 54321), base_url="http://127.0.0.1") as client:
         yield client, engine
     store.close()
 

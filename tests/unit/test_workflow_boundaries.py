@@ -374,14 +374,14 @@ def test_api_restart_restores_pending_action_for_review(tmp_path, monkeypatch, d
 
     conversation_wiring._reset_for_tests()
     try:
-        with TestClient(create_app(), client=("127.0.0.1", 50000)) as client:
+        with TestClient(create_app(), client=("127.0.0.1", 50000), base_url="http://127.0.0.1") as client:
             parent = client.post("/api/message", json={"text": "write report", "sessionId": "approval-restart"}).json()["runId"]
             run = wait_run(client, lambda run: run["approval"])
             old = run["approval"]["id"]
             assert run["approval"]["action"]["params"]["content"] == "saved once"
             assert not target.exists()
         conversation_wiring._reset_for_tests()
-        with TestClient(create_app(), client=("127.0.0.1", 50000)) as client:
+        with TestClient(create_app(), client=("127.0.0.1", 50000), base_url="http://127.0.0.1") as client:
             wait_run(client, lambda run: run["status"] == "interrupted")
             assert client.post("/api/approval", json={"id": old, "decision": "approve_once"}).status_code == 410
             resumed = client.post("/api/runs/resume", json={"runId": parent})

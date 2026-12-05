@@ -627,7 +627,7 @@ def test_api_resume_restores_accepted_question_and_creates_one_continuation(tmp_
         return client.get("/api/runs/snapshot", params={"sessionId": "resume-session"}).json()["run"]
 
     try:
-        with TestClient(create_app(), client=("127.0.0.1", 50000)) as first:
+        with TestClient(create_app(), client=("127.0.0.1", 50000), base_url="http://127.0.0.1") as first:
             parent = first.post("/api/message", json={"text": "정산 보고서", "sessionId": "resume-session"}).json()["runId"]
             for _ in range(200):
                 run = snapshot(first)
@@ -638,7 +638,7 @@ def test_api_resume_restores_accepted_question_and_creates_one_continuation(tmp_
             response = {"id": run["question"]["id"], "responseId": "answer-1", "answer": "확정 거래만"}
             assert first.post("/api/question", json=response).status_code == 200
         conversation_wiring._reset_for_tests()
-        with TestClient(create_app(), client=("127.0.0.1", 50000)) as second:
+        with TestClient(create_app(), client=("127.0.0.1", 50000), base_url="http://127.0.0.1") as second:
             assert snapshot(second)["status"] == "interrupted"
             (tmp_path / "report.txt").write_text("user revision")
             blocked = second.post("/api/runs/resume", json={"runId": parent})
