@@ -373,6 +373,10 @@ async def classify_tier2(
         if refusal(exc) is not None:
             raise
         failure = request_failure(exc)
+        if failure.status == 401:
+            from rune.llm.key_refusal import KeyRefused
+            # The run would only fail later with "routing unavailable"; the owner needs the cause.
+            raise KeyRefused() from exc
         reason = str(exc) if isinstance(exc, (InvalidClassification, ModelCompatibilityError, RoutingUnavailable)) else failure.kind
         get_logger(__name__).warning("classification_unavailable", reason=reason, **failure.to_dict())
         return ClassificationResult(

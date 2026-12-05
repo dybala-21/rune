@@ -355,9 +355,14 @@ async def test_only_transient_rejections_retry_within_the_same_budget(monkeypatc
                            headers={"Retry-After": "0"})
     error = httpx.HTTPStatusError("private provider details", request=reply.request, response=reply)
     stub = client(monkeypatch, error, response(verdict(goal_type="web")))
-    result = await classify_goal("Find the source")
+    if status == 401:
+        from rune.llm.key_refusal import KeyRefused
+        with pytest.raises(KeyRefused):  # the owner is told the key was refused
+            await classify_goal("Find the source")
+    else:
+        result = await classify_goal("Find the source")
+        assert result.available == (expected_calls == 2)
     assert stub.completion.await_count == expected_calls
-    assert result.available == (expected_calls == 2)
     requests = [call.kwargs for call in stub.completion.call_args_list]
     assert all(call["max_retries"] == 0 for call in requests)
     assert 30 < requests[0]["timeout"] <= 35
