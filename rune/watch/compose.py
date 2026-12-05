@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
+from urllib.parse import urlsplit
 
 from rune.channels.types import LinkButton
 from rune.watch.item import Ended, Event, Failing, Item, Price, Told
@@ -44,9 +45,18 @@ def money(price: Price) -> str:
     return f"{shown} {price.currency}"
 
 
+def shown(url: str) -> str:
+    """The owner's address without its scheme, and without a query that may be long or private."""
+    parts = urlsplit(url)
+    return f"{parts.hostname or ''}{parts.path}" + ("?…" if parts.query else "")
+
+
 def name(item: Item) -> str:
-    """What the item is called: the owner's words for it and the site, or the site alone."""
-    return f"{item.label} ({item.host})" if item.label else item.host
+    """What the item is called: the owner's words for it and the site, or the address they gave.
+
+    The site alone would name two pages of one shop the same.
+    """
+    return f"{item.label} ({item.host})" if item.label else shown(item.url).rstrip("/")
 
 
 def compose(news: list[News], now: datetime, t: dict[str, str] = ENGLISH) -> tuple[str, list[LinkButton]]:
@@ -99,4 +109,8 @@ def _day(moment: datetime, now: datetime) -> str:
 
 
 def _short(text: str, limit: int = 40) -> str:
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+    """The start and the end of a long name: an address differs from another of its site at the end."""
+    if len(text) <= limit:
+        return text
+    head = (limit - 1) // 2
+    return text[:head] + "…" + text[-(limit - 1 - head):]

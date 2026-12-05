@@ -133,7 +133,7 @@ async def test_a_price_its_owner_pointed_at_is_read_from_its_places_and_they_are
 
     told = await pages.wake(at(3), coat="split")
     assert told["success"] and told["output"].splitlines() == [
-        "About the pages you asked me to watch:", "", "shop.example",
+        "About the pages you asked me to watch:", "", "shop.example/p/coat",
         "The page now gives more than one amount where its price was read, so I can't tell which is the price. "
         "Tell me the price it shows now and I will keep watching."]
     assert quiet(await pages.wake(at(3, 10))) and quiet(await pages.wake(at(4))), "asked once"

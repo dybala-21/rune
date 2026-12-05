@@ -54,10 +54,25 @@ def test_a_drop_is_told_with_both_prices_both_dates_and_a_way_to_the_page():
     assert [(button.text, button.url) for button in buttons] == [("Open the page", "https://www.apple.com/p/3")]
 
 
-def test_a_rise_is_a_change_and_a_page_without_a_name_goes_by_its_site():
+def test_a_rise_is_a_change_and_a_page_without_a_name_goes_by_its_address():
     text, _ = compose([told(349000, 369000, label="")], NOW)
-    assert text.splitlines()[:4] == ["A price you asked me to watch changed.", "", "www.apple.com",
+    assert text.splitlines()[:4] == ["A price you asked me to watch changed.", "", "www.apple.com/p/3",
                                      "349,000 KRW → 369,000 KRW"]
+
+
+def test_two_unnamed_pages_of_one_site_are_told_apart_in_the_message_and_on_their_buttons():
+    pages = ("https://www.apple.com/kr/shop/buy-airpods/airpods-pro-3",
+             "https://www.apple.com/kr/shop/buy-airpods/airpods-4?model=anc")
+    news = [told(369000, 349000, ident=ident, label="", url=url) for ident, url in enumerate(pages, 1)]
+    text, buttons = compose(news, NOW)
+    lines = text.splitlines()
+    assert "www.apple.com/kr/shop/buy-airpods/airpods-pro-3" in lines
+    # The query is left out: it can be long or say more than the owner meant to show.
+    assert "www.apple.com/kr/shop/buy-airpods/airpods-4?…" in lines
+    assert [button.url for button in buttons] == list(pages)
+    texts = [button.text for button in buttons]
+    assert len(set(texts)) == 2 and all(len(text) <= 40 for text in texts)
+    assert texts[0].endswith("airpods-pro-3") and texts[1].endswith("airpods-4?…")
 
 
 def test_a_page_that_could_not_be_read_is_said_to_be_that_with_no_price_beside_it():
