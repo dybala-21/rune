@@ -177,7 +177,7 @@ def test_api_restart_replays_accepted_input_and_closes_unanswered_input(tmp_path
         pytest.fail("Interaction was not delivered")
 
     try:
-        with TestClient(create_app(), client=("127.0.0.1", 50000)) as first:
+        with TestClient(create_app(), client=("127.0.0.1", 50000), base_url="http://127.0.0.1") as first:
             first.post("/api/message", json={"text": "accepted", "sessionId": "s1"})
             run = pending(first, "s1")
             payload = {"id": run[kind]["id"], "responseId": "response1"}
@@ -187,7 +187,7 @@ def test_api_restart_replays_accepted_input_and_closes_unanswered_input(tmp_path
             unanswered = pending(first, "s2")
             assert writes == ["accepted"]
         conversation_wiring._reset_for_tests()
-        with TestClient(create_app(), client=("127.0.0.1", 50000)) as second:
+        with TestClient(create_app(), client=("127.0.0.1", 50000), base_url="http://127.0.0.1") as second:
             restored = second.get("/api/runs/snapshot", params={"sessionId": "s1"}).json()["run"]
             assert restored["status"] == "interrupted"
             assert restored["seq"] > run["seq"]

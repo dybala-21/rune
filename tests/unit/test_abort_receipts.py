@@ -139,7 +139,7 @@ def test_shutdown_records_unknown_effects_before_marking_the_run_interrupted(iso
 
     monkeypatch.setattr(FakeLoop, "run", run)
     monkeypatch.setattr("rune.agent.loop.NativeAgentLoop", FakeLoop)
-    with TestClient(create_app(), client=("127.0.0.1", 50000)) as client:
+    with TestClient(create_app(), client=("127.0.0.1", 50000), base_url="http://127.0.0.1") as client:
         response = client.post("/api/message", json={"text": "save once", "sessionId": "shutdown"})
         assert _wait_for(lambda: bool(started))
         run_id = response.json()["runId"]

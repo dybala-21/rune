@@ -20,7 +20,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("RUNE_HOME", str(tmp_path / "home"))
     app = create_app()
     # Loopback address so the localhost auth bypass applies.
-    with TestClient(app, client=("127.0.0.1", 50000)) as tc:
+    with TestClient(app, client=("127.0.0.1", 50000), base_url="http://127.0.0.1") as tc:
         yield tc
 
 

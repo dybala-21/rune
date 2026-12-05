@@ -66,7 +66,7 @@ def workflow(live_model, live_report, monkeypatch, tmp_path, request):
     # Do not learn from synthetic tasks.
     monkeypatch.setattr(RunMaintenance, "enqueue", lambda *args, **kwargs: None)
     conversation_wiring._reset_for_tests()
-    with TestClient(create_app(), client=("127.0.0.1", 50000)) as client:
+    with TestClient(create_app(), client=("127.0.0.1", 50000), base_url="http://127.0.0.1") as client:
         result = Workflow(client, workspace, provider, model)
         result.reporter = live_report
         result.decision_backend = cfg.llm.decision_routing.backend
