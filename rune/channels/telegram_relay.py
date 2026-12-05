@@ -24,7 +24,8 @@ from typing import Any
 
 import httpx
 
-from rune.channels.telegram import _MAX_MESSAGE_LENGTH, TelegramResponseFormatter, _split_text
+from rune.channels.telegram import _MAX_MESSAGE_LENGTH, TelegramResponseFormatter
+from rune.channels.telegram_format import telegram_messages
 from rune.channels.types import (
     ApprovalDecision,
     ChannelAdapter,
@@ -202,8 +203,7 @@ class RelayTelegramAdapter(ChannelAdapter):
     # -- Sending ------------------------------------------------------------
 
     async def send(self, channel_id: str, message: OutgoingMessage) -> str | None:
-        text = self._formatter.format_text(message.text)
-        chunks = _split_text(text, _MAX_MESSAGE_LENGTH)
+        chunks = telegram_messages(message.text, _MAX_MESSAGE_LENGTH)
         markup = link_keyboard(message.buttons)
         sent = None
         for i, chunk in enumerate(chunks):
