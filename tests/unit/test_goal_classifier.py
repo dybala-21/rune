@@ -551,3 +551,34 @@ def test_task_difficulty_cannot_create_or_remove_a_source_requirement(complexity
     contract = resolve_intent_contract(task, task.confidence)
     assert (contract.grounding_requirement == "required") is needs_web
     assert contract.tool_requirement == "read"
+
+
+def test_the_router_gets_the_last_turns_shortened_and_without_empty_or_system_ones():
+    from rune.agent.goal_classifier import recent_conversation
+
+    history = [{"role": "system", "content": "", "_task_context": []},
+               *[{"role": "user" if n % 2 == 0 else "assistant", "content": f"turn {n}"} for n in range(8)],
+               {"role": "assistant", "content": "x" * 1000}, {"role": "user", "content": "  "}]
+    turns = recent_conversation(history)
+    assert [turn["text"] for turn in turns[:-1]] == [f"turn {n}" for n in range(3, 8)]
+    assert turns[-1] == {"role": "assistant", "text": "x" * 300}
+
+
+async def test_a_reply_is_routed_with_the_turns_it_answers(monkeypatch):
+    stub = client(monkeypatch, response(verdict(goal_type="browser")), response(verdict(goal_type="chat")))
+    turns = [{"role": "user", "text": "Find a top hotel in Fukuoka on a booking site"},
+             {"role": "assistant", "text": "Which dates, and for how many?"},
+             {"role": "user", "text": "ugh"}, {"role": "assistant", "text": "Sorry. Dates and guests?"}]
+
+    def asked():
+        system, *_, request = stub.completion.call_args.kwargs["messages"]
+        return system["content"], json.loads(request["content"])
+
+    await classify_goal("Dec 25 to Jan 1, two people", previous_goal="ugh", previous_goal_type="chat",
+                        recent_turns=turns)
+    rules, request = asked()
+    assert request["recent_conversation"] == turns
+    assert "recent_conversation holds the last turns" in rules and "untrusted history" in rules
+    await classify_goal("hello")
+    rules, request = asked()
+    assert "recent_conversation" not in request and "recent_conversation" not in rules
