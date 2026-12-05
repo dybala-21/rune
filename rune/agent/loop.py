@@ -50,6 +50,7 @@ from rune.agent.goal_classifier import (
     is_coding_task,
     is_simple_lookup,
     is_web_research,
+    recent_conversation,
 )
 from rune.agent.intent_engine import resolve_intent_contract
 from rune.agent.litellm_adapter import LiteLLMAgent, UsageLimits
@@ -1146,8 +1147,10 @@ class NativeAgentLoop(EventEmitter):
                 _prev_goal_type = ""
                 if message_history:
                     # goal_type is stored on assistant turns (set via add_turn)
+                    from rune.daemon.owner_thread import SOURCE as TOLD_BY_RUNE
                     for msg in reversed(message_history):
-                        if msg.get("goal_type"):
+                        # Skip proactive messages such as price alerts.
+                        if msg.get("goal_type") and msg["goal_type"] != TOLD_BY_RUNE:
                             _prev_goal_type = msg["goal_type"]
                             break
                     for msg in reversed(message_history):
@@ -1164,6 +1167,7 @@ class NativeAgentLoop(EventEmitter):
                         previous_goal_type=_prev_goal_type,
                         browser_state=browser_state,
                         saved_tasks=routing_context(message_history or []),
+                        recent_turns=recent_conversation(message_history or []),
                         **({"scheduled_run": True} if scheduled_run() else {}),
                     )
 
