@@ -1388,6 +1388,12 @@ class NativeAgentLoop(EventEmitter):
                 mark_interrupted(self, "interrupted")
                 await self.emit("completed", trace)
                 return trace
+            else:
+                from rune.llm.key_refusal import MESSAGE, key_refused
+                if key_refused(exc):
+                    # Still a failed run; the answer says why instead of a generic error.
+                    self._last_answer_text = MESSAGE
+                    await self.emit("text_delta", MESSAGE)
             self._finalize_browser_answer(trace)
             mark_interrupted(self, "interrupted")
             log.error("agent_loop_error", error=str(exc))
