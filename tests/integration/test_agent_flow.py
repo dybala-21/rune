@@ -103,8 +103,11 @@ class TestGoalClassifyToToolSelect:
         tier1 = None  # LLM-only, no Tier1
         assert tier1 is None  # too vague for Tier 1
 
-        # Tier 2: if LLM available it classifies, otherwise falls back to "full"
-        result = await classify_goal("do the thing with the stuff")
+        # Tier 2 with the model unreachable falls back to "full" (no network: a missing key is a 401,
+        # which stops the run with its own message, tests/unit/test_key_refusal.py).
+        with patch("rune.agent.decision_router.classify_request",
+                   AsyncMock(side_effect=ConnectionError("model unreachable"))):
+            result = await classify_goal("do the thing with the stuff")
         assert result.tier == 2
         assert result.confidence > 0
 
