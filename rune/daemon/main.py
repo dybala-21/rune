@@ -643,41 +643,7 @@ class RuneDaemon:
                     if not _configured_proactive_enabled():
                         return
                     try:
-                        from dataclasses import asdict
-
-                        from rune.proactive.context import ContextGatherer
-                        gatherer = ContextGatherer()
-                        awareness = await gatherer.gather()
-                        ctx = asdict(awareness)
-
-                        # Add prediction signals for frustration and inferred needs.
-                        try:
-                            from rune.proactive.prediction.engine import get_prediction_engine
-                            pred = get_prediction_engine()
-                            # Use actions recorded with their actual execution outcomes.
-                            recent_actions = getattr(pred, '_recent_actions', [])
-                            if recent_actions:
-                                ctx["recent_actions"] = recent_actions[-20:]
-                                # Count errors for frustration detection
-                                ctx["error_count"] = sum(
-                                    1 for a in recent_actions[-20:]
-                                    if not a.get("success", True)
-                                )
-                                # Count repeated consecutive commands
-                                repeated = 0
-                                history = pred.behavior_predictor._history
-                                if len(history) >= 2:
-                                    last = history[-1]
-                                    for t in reversed(history[:-1]):
-                                        if t == last:
-                                            repeated += 1
-                                        else:
-                                            break
-                                ctx["repeated_commands"] = repeated
-                        except Exception:
-                            pass
-
-                        suggestions = await engine.evaluate(ctx)
+                        suggestions = await engine.evaluate({})
                         if suggestions:
                             log.info(
                                 "heartbeat_proactive_suggestions",

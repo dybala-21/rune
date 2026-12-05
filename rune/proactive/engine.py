@@ -21,14 +21,6 @@ _MAX_SEEN_IDS = 10_000
 # Deduplication cooldown per title key (seconds)
 _DEDUP_COOLDOWN_SECS = 300  # 5 minutes
 
-# Human-readable descriptions for inferred needs
-_NEED_DESCRIPTIONS: dict[str, str] = {
-    "documentation": "You've been reading extensively without writing — you may need documentation or reference material.",
-    "testing": "Multiple edits without test runs detected — consider adding or running tests.",
-    "refactoring": "Edits across many files detected — consider refactoring for consistency.",
-}
-
-
 class ProactiveEngine:
     """Manage suggestions, feedback, cooldowns and event listeners."""
 
@@ -360,12 +352,17 @@ class ProactiveEngine:
         self,
         context: dict[str, Any],
     ) -> list[Suggestion]:
-        """Generate candidates from hints, completed tasks, predictions and context signals."""
+        """Suggestions from what was recorded: hints a caller passes, and the owner's own words about
+        what they would do later (open commitments, which consolidation keeps from the owner's
+        messages, rune/memory/consolidation.py), quoted.
+
+        Nothing here is guessed. Idle time, a finished task, RUNE's own tool calls and errors, and
+        the git state of the daemon's folder were turned into canned suggestions ("You seem idle",
+        "You usually run X here", "Difficulty detected") that said nothing checked about the owner.
+        """
         candidates: list[Suggestion] = []
 
-        # Source 1: Explicit hints
-        hints: list[dict[str, Any]] = context.get("hints", [])
-        for hint in hints:
+        for hint in context.get("hints", []):
             candidates.append(
                 Suggestion(
                     type=hint.get("type", "insight"),
@@ -376,126 +373,12 @@ class ProactiveEngine:
                 )
             )
 
-        # Source 2: Task completion follow-up
-        last_action = context.get("last_action")
-        if last_action and last_action.get("status") == "completed":
-            candidates.append(
-                Suggestion(
-                    type="followup",
-                    title="Follow-up available",
-                    description=f"Task '{last_action.get('goal', '')}' completed. Any follow-up?",
-                    confidence=0.4,
-                    source="task_completion",
-                )
-            )
-
-        # Source 3: PredictionEngine (behavior + frustration + needs)
         try:
-            from rune.proactive.prediction.engine import get_prediction_engine
+            from rune.memory.manager import get_memory_manager
 
-            pred = get_prediction_engine()
-            result = pred.predict(context)
-
-            # Suggest concrete bash commands above the confidence floor, not generic tool names.
-            for tool, prob in result.tool_predictions:
-                if prob >= 0.6 and tool.startswith("bash:"):
-                    cmd_name = tool.split(":", 1)[1]
-                    from rune.utils.shell_command import command_name
-
-                    if command_name(cmd_name) != cmd_name:
-                        continue
-                    candidates.append(
-                        Suggestion(
-                            id=f"behavior-command-{cmd_name}",
-                            type="followup",
-                            title=f"Run {cmd_name}?",
-                            description=f"You usually run {cmd_name} here ({prob:.0%})",
-                            confidence=prob,
-                            source="behavior_prediction",
-                        )
-                    )
-
-            # 3b: Frustration detection → warning suggestions
-            if result.frustration and result.frustration.level in ("moderate", "high"):
-                candidates.append(
-                    Suggestion(
-                        # Reuse a stable ID so heartbeats cannot duplicate the same card.
-                        id=f"frustration-{result.frustration.level}",
-                        type="warning",
-                        title="Difficulty detected",
-                        description=result.frustration.suggested_action,
-                        confidence=0.6 if result.frustration.level == "moderate" else 0.75,
-                        source="frustration_detection",
-                    )
-                )
-
-            # 3c: Need inference → reminder suggestions
-            for need in result.needs:
-                if need.confidence >= 0.5:
-                    candidates.append(
-                        Suggestion(
-                            id=f"need-{need.need_type}",
-                            type="reminder",
-                            title=f"Consider {need.need_type}",
-                            description=_NEED_DESCRIPTIONS.get(
-                                need.need_type,
-                                f"Your workflow suggests {need.need_type} may be needed.",
-                            ),
-                            confidence=need.confidence * 0.85,
-                            source="need_inference",
-                        )
-                    )
-
-        except Exception as exc:
-            # Prediction failure must never break the pipeline
-            log.debug("prediction_engine_skipped", error=str(exc)[:200])
-
-        # Source 4: Context-based triggers (git, idle, commitments)
-        try:
-            # 4a: Git dirty - uncommitted changes after idle
-            git_status = context.get("git_status", "")
-            if git_status.strip():
-                dirty_count = len([
-                    l for l in git_status.strip().splitlines() if l.strip()
-                ])
-                if dirty_count >= 2:
-                    candidates.append(
-                        Suggestion(
-                            id="git-uncommitted",
-                            type="reminder",
-                            title="Uncommitted changes",
-                            description=f"{dirty_count} files have uncommitted changes. Want to commit?",
-                            confidence=0.55,
-                            source="git_context",
-                        )
-                    )
-
-            # 4b: Idle detection - user may be stuck
-            idle_secs = context.get("idle_seconds", 0)
-            if idle_secs and idle_secs >= 180:
-                candidates.append(
-                    Suggestion(
-                        id="idle-detected",
-                        type="insight",
-                        title="Idle detected",
-                        description="You seem idle. Need help with anything?",
-                        confidence=0.45,
-                        source="idle_detection",
-                    )
-                )
-
-            # 4c: Open commitments from episode memory
-            store = None
-            try:
-                from rune.memory.manager import get_memory_manager
-                mgr = get_memory_manager()
-                store = getattr(mgr, "store", None)
-            except Exception as exc:
-                log.debug("open_commitments_store_unavailable", error=str(exc)[:100])
-
+            store = getattr(get_memory_manager(), "store", None)
             if store is not None and hasattr(store, "get_open_commitments"):
-                open_commits = store.get_open_commitments(limit=2)
-                for c in open_commits:
+                for c in store.get_open_commitments(limit=2):
                     candidates.append(
                         Suggestion(
                             # Deduplicate heartbeats and UI events by commitment ID.
@@ -507,9 +390,8 @@ class ProactiveEngine:
                             source="commitment_tracking",
                         )
                     )
-
         except Exception as exc:
-            log.debug("context_triggers_skipped", error=str(exc)[:200])
+            log.warning("open_commitments_unavailable", error=str(exc)[:200])
 
         return candidates
 

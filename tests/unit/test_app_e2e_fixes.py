@@ -70,21 +70,6 @@ def test_preserved_file_is_not_a_required_read_or_a_new_output(tmp_path):
     assert check(conditions, tmp_path)
 
 
-async def test_command_suggestions_do_not_repeat_on_each_evaluation(monkeypatch):
-    from types import SimpleNamespace
-
-    from rune.proactive.engine import ProactiveEngine
-    from rune.proactive.prediction.types import PredictionResult
-
-    result = PredictionResult(tool_predictions=[("bash:unittest", .7), ("bash:<<'PY'", .7)])
-    monkeypatch.setattr("rune.proactive.prediction.engine.get_prediction_engine", lambda: SimpleNamespace(predict=lambda context: result))
-    engine = ProactiveEngine()
-    monkeypatch.setattr(ProactiveEngine, "_gather_context", AsyncMock(return_value={}))
-    first = await engine.evaluate({})
-    assert [s.title for s in first if s.source == "behavior_prediction"] == ["Run unittest?"]
-    assert not [s for s in await engine.evaluate({}) if s.source == "behavior_prediction"]
-
-
 def test_missing_input_feedback_keeps_the_real_request_for_language_context():
     from rune.agent.provenance import unresolved_stop_note
 

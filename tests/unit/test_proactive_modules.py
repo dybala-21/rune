@@ -2,54 +2,12 @@
 
 from __future__ import annotations
 
-from rune.proactive.activity_mode import ActivityModeDetector
-from rune.proactive.context import AwarenessContext
+from types import SimpleNamespace
+
+from rune.proactive.engine import ProactiveEngine
 from rune.proactive.feedback import FeedbackEntry, FeedbackLearner
-from rune.proactive.intelligence import TimingScore, compute_timing_score
 from rune.proactive.prediction.behavior_predictor import BehaviorPredictor
-from rune.proactive.prediction.frustration_detector import FrustrationDetector
-from rune.proactive.prediction.need_inferer import NeedInferer
-from rune.proactive.prediction.temporal_context import TemporalContextAnalyzer
-from rune.proactive.types import EngagementMetrics, Suggestion
-
-# --- Activity mode ---
-
-def test_activity_mode_acceleration():
-    """edit+test pattern -> acceleration."""
-    detector = ActivityModeDetector()
-    tools = ["file.edit", "bash.execute", "file.edit"]
-    mode = detector.detect(tools, error_count=0, step=5)
-    assert mode == "acceleration"
-
-
-def test_activity_mode_exploration():
-    """Many reads -> exploration."""
-    detector = ActivityModeDetector()
-    tools = ["file.read"] * 6
-    mode = detector.detect(tools, error_count=0, step=1)
-    assert mode == "exploration"
-
-
-def test_activity_mode_debug():
-    """Errors -> debug."""
-    detector = ActivityModeDetector()
-    tools = ["bash.execute", "bash.execute"]
-    mode = detector.detect(tools, error_count=3, step=5)
-    assert mode == "debug"
-
-
-# --- Awareness context ---
-
-def test_awareness_context_fields():
-    """AwarenessContext has expected fields."""
-    ctx = AwarenessContext()
-    assert ctx.workspace_root == ""
-    assert ctx.recent_files == []
-    assert ctx.git_status == ""
-    assert ctx.running_processes == []
-    assert ctx.time_context == {}
-    assert ctx.user_activity_mode == "exploration"
-
+from rune.proactive.types import Suggestion
 
 # --- Evaluator ---
 
@@ -82,42 +40,6 @@ def test_feedback_learner_record_feedback():
     assert stats["total_feedback"] == 2
 
 
-# --- Timing score ---
-
-def test_timing_score_components():
-    """All 4 components present in TimingScore."""
-    suggestion = Suggestion(type="warning", title="Alert", confidence=0.8)
-    context = AwarenessContext()
-    engagement = EngagementMetrics()
-
-    score = compute_timing_score(suggestion, context, engagement)
-    assert isinstance(score, TimingScore)
-    assert hasattr(score, "urgency")
-    assert hasattr(score, "relevance")
-    assert hasattr(score, "receptivity")
-    assert hasattr(score, "value")
-    assert hasattr(score, "total")
-    assert 0.0 <= score.total <= 1.0
-
-
-# --- Message composer ---
-
-def test_frustration_none():
-    """No errors -> none."""
-    detector = FrustrationDetector()
-    signal = detector.analyze(recent_actions=[], error_count=0, repeated_commands=0)
-    assert signal.level == "none"
-
-
-def test_frustration_high():
-    """Many errors -> high or moderate."""
-    detector = FrustrationDetector()
-    actions = [{"type": "execute", "success": False}] * 5
-    signal = detector.analyze(recent_actions=actions, error_count=5, repeated_commands=3)
-    assert signal.level in ("high", "moderate")
-    assert len(signal.indicators) > 0
-
-
 # --- Behavior predictor ---
 
 def test_behavior_predictor():
@@ -137,55 +59,30 @@ def test_behavior_predictor():
         assert 0.0 <= prob <= 1.0
 
 
-# --- Temporal context ---
+# --- What the engine suggests ---
 
-def test_temporal_context():
-    """Record slots, check stats."""
-    analyzer = TemporalContextAnalyzer()
+async def test_suggestions_are_only_what_was_recorded(monkeypatch):
+    """Idle time, a finished task and RUNE's own tool calls no longer turn into canned suggestions;
+    the owner's open commitment is quoted."""
+    store = SimpleNamespace(get_open_commitments=lambda limit: [{"id": 7, "text": "send the report to Mina by Friday"}])
+    monkeypatch.setattr("rune.memory.manager.get_memory_manager", lambda: SimpleNamespace(store=store))
+    predictor = BehaviorPredictor()
+    for _ in range(10):
+        predictor.record_tool_call("bash:pytest")
+    monkeypatch.setattr("rune.proactive.prediction.engine._engine", SimpleNamespace(behavior_predictor=predictor))
 
-    # Record enough to pass min_samples threshold (3)
-    for _ in range(5):
-        analyzer.record("morning", accepted=True)
-    for _ in range(5):
-        analyzer.record("evening", accepted=False)
+    suggestions = await ProactiveEngine().evaluate({
+        "idle_seconds": 3600, "git_status": " M a.py\n M b.py\n M c.py",
+        "last_action": {"status": "completed", "goal": "fix the build"},
+        "recent_actions": [{"type": "tool", "success": False}] * 8, "error_count": 8, "repeated_commands": 5,
+    })
 
-    stats = analyzer.get_best_slots()
-    assert len(stats) >= 1
-    # Morning should have higher rate
-    assert stats[0].slot == "morning"
-    assert stats[0].rate > 0
-
-
-# --- Initiative contract ---
-
-def test_need_inferer():
-    """Infer needs from patterns."""
-    inferer = NeedInferer()
-    context = AwarenessContext()
-
-    # Lots of reads without writes -> documentation need
-    actions = [{"tool": "file_read"}] * 8
-    needs = inferer.infer(context, actions)
-    assert len(needs) >= 1
-    assert any(n.need_type == "documentation" for n in needs)
+    assert [(s.title, s.description, s.source) for s in suggestions] == [
+        ("Open commitment", "Pending: send the report to Mina by Friday", "commitment_tracking"),
+    ]
 
 
-def test_testing_need_uses_completed_code_changes_and_fresh_checks():
-    inferer = NeedInferer()
-    edit = {"tool": "file_edit", "success": True, "code_changed": True, "session_id": "a", "workspace": "/project"}
-    check = {"tool": "bash_execute", "success": True, "tests_passed": True, "session_id": "a", "workspace": "/project"}
-    assert inferer._check_testing_need([edit] * 4) is not None
-    assert inferer._check_testing_need([edit] * 4 + [check]) is None
-    assert inferer._check_testing_need([check] + [edit] * 4) is not None
-    assert inferer._check_testing_need([{**edit, "success": False}] * 4) is None
-    assert inferer._check_testing_need([{**edit, "code_changed": False}] * 4) is None
-    assert inferer._check_testing_need([{"tool": "bash_execute", "success": True}] * 4) is None
-    assert inferer._check_testing_need([edit] * 4 + [{**check, "tests_passed": False}]) is not None
-
-
-def test_testing_need_does_not_mix_sessions_or_workspaces():
-    inferer = NeedInferer()
-    edit = {"tool": "file_edit", "success": True, "code_changed": True, "session_id": "a", "workspace": "/project"}
-    other = {**edit, "session_id": "b"}
-    assert inferer._check_testing_need([edit] * 3 + [other]) is None
-    assert inferer._check_testing_need([edit] * 3 + [{**edit, "workspace": "/other"}]) is None
+async def test_no_commitment_means_no_suggestion(monkeypatch):
+    store = SimpleNamespace(get_open_commitments=lambda limit: [])
+    monkeypatch.setattr("rune.memory.manager.get_memory_manager", lambda: SimpleNamespace(store=store))
+    assert await ProactiveEngine().evaluate({"idle_seconds": 3600}) == []
