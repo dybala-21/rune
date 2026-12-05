@@ -7,10 +7,9 @@ read from the page, so the owner can hold them against the page they have open.
 from __future__ import annotations
 
 from datetime import datetime, time
-from urllib.parse import urlsplit
 
 from rune.daemon import owner_thread
-from rune.watch.compose import amount, money, name
+from rune.watch.compose import amount, money, name, shown
 from rune.watch.extract import Reading
 from rune.watch.item import BROWSER, Item
 from rune.watch.judge import EXPIRES_AFTER
@@ -85,11 +84,6 @@ def asks() -> str:
         "Do not guess the price or look it up, and do not schedule an agent task instead. When they have answered, "
         "call watch_set again with the same url, shown_price and currency."])
 
-
-def shown(url: str) -> str:
-    """The owner's address without its scheme, and without a query that may be long or private."""
-    parts = urlsplit(url)
-    return f"{parts.hostname or ''}{parts.path}" + ("?…" if parts.query else "")
 
 
 def condition(item: Item) -> str:
@@ -166,4 +160,5 @@ def line(item: Item, now: datetime, failure: str) -> str:
         parts.append("opened in RUNE's own browser on this machine")
     if item.places:
         parts.append("read from where the amount the owner pointed at is written in the page")
-    return f"Item {item.id}: {name(item)}, {shown(item.url)}. {state}; {'; '.join(parts)}."
+    called = f"{name(item)}, " if item.label else ""
+    return f"Item {item.id}: {called}{shown(item.url)}. {state}; {'; '.join(parts)}."
