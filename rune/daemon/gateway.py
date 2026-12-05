@@ -895,8 +895,10 @@ class ChannelGateway:
 
             # Save this turn; history omits it because the goal is passed separately.
             if conv_manager is not None:
-                with contextlib.suppress(Exception):
+                try:
                     conv_manager.add_turn(conv_id, "user", text)
+                except Exception as exc:
+                    log.warning("gateway_user_turn_not_saved", error=str(exc)[:200])
 
             # 4. Prepare agent context with identity + conversation history
             context_opts = PrepareContextOptions(
@@ -1009,7 +1011,7 @@ class ChannelGateway:
 
             # Persist the final answer without channel-specific notes for the next turn.
             if conv_manager is not None:
-                with contextlib.suppress(Exception):
+                try:
                     assistant_answer = resolve_assistant_answer(
                         getattr(loop, "_last_answer_text", ""), response)
                     if not assistant_answer:
@@ -1030,6 +1032,8 @@ class ChannelGateway:
                     remember_task(conv_manager._active[conv_id], loop)
                     await conv_manager._store.save(
                         conv_manager._active[conv_id])
+                except Exception as exc:
+                    log.warning("gateway_answer_not_saved", error=str(exc)[:200])
 
             # 6. Post-process (memory persistence)
             try:

@@ -14,6 +14,7 @@ import html
 import os
 from typing import Any
 
+from rune.channels.telegram_format import telegram_html, telegram_messages
 from rune.channels.types import (
     ApprovalDecision,
     ChannelAdapter,
@@ -47,9 +48,7 @@ class TelegramResponseFormatter(ResponseFormatter):
     """Formats responses for Telegram's HTML parse mode."""
 
     def format_text(self, text: str) -> str:
-        # Escape HTML entities to prevent parse errors
-        text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        return text
+        return telegram_html(text)
 
     def format_code(self, code: str, language: str = "") -> str:
         code = code.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -184,8 +183,7 @@ class TelegramAdapter(ChannelAdapter):
             # Not started, or its start failed: nothing goes out.
             raise NotSent("Telegram is not connected")
 
-        text = self._formatter.format_text(message.text)
-        chunks = _split_text(text, _MAX_MESSAGE_LENGTH)
+        chunks = telegram_messages(message.text, _MAX_MESSAGE_LENGTH)
         markup = _link_markup(message.buttons)
         for i, chunk in enumerate(chunks):
             extra = {"reply_markup": markup} if markup is not None and i == len(chunks) - 1 else {}
@@ -378,7 +376,7 @@ class TelegramAdapter(ChannelAdapter):
         self._pending_questions[channel_id] = future
 
         try:
-            await self._bot.send_message(chat_id=int(channel_id), text=text)
+            await self._bot.send_message(chat_id=int(channel_id), text=telegram_html(text))
         except Exception as exc:
             log.error("telegram_ask_question_failed", error=str(exc))
             self._pending_questions.pop(channel_id, None)
@@ -501,17 +499,3 @@ def _link_markup(buttons: list[LinkButton]) -> Any:
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=b.text, url=b.url)] for b in kept])
 
 
-def _split_text(text: str, max_length: int) -> list[str]:
-    if len(text) <= max_length:
-        return [text]
-    chunks: list[str] = []
-    while text:
-        if len(text) <= max_length:
-            chunks.append(text)
-            break
-        split_at = text.rfind("\n", 0, max_length)
-        if split_at <= 0:
-            split_at = max_length
-        chunks.append(text[:split_at])
-        text = text[split_at:].lstrip("\n")
-    return chunks
