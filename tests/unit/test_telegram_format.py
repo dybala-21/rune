@@ -66,3 +66,14 @@ async def test_the_adapter_sends_the_formatted_answer():
     await adapter.send("1", OutgoingMessage(text="**done** & [link](https://e.com)"))
     sent = adapter._bot.send_message.await_args.kwargs
     assert sent["text"] == '<b>done</b> &amp; <a href="https://e.com">link</a>'
+
+
+def test_bold_closes_before_a_particle_or_inside_cjk_text():
+    """The closing ** must work right before a particle (commonmark-spec#650)."""
+    assert telegram_html("**`and`**를 사용") == "<b><code>and</code></b>를 사용"
+    assert telegram_html("**“하카타역 기준”**로 좁혀") == "<b>“하카타역 기준”</b>로 좁혀"
+    assert telegram_html("이것은**“인용”**이다") == "이것은<b>“인용”</b>이다"
+    assert telegram_html("「**強調**」です") == "「<b>強調</b>」です"
+    # Text with spaces keeps plain CommonMark behaviour.
+    assert telegram_html("a **`x`** b and snake_case_name") == "a <b><code>x</code></b> b and snake_case_name"
+    assert telegram_html("** not bold **") == "** not bold **"

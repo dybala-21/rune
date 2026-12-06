@@ -135,6 +135,8 @@ class WhatsAppResponseFormatter(ResponseFormatter):
 class WhatsAppAdapter(ChannelAdapter):
     """Channel adapter for WhatsApp via the Business Cloud API."""
 
+    splits_long_messages = True
+
     def __init__(
         self,
         access_token: str,

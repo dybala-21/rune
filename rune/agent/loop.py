@@ -2850,6 +2850,7 @@ class NativeAgentLoop(EventEmitter):
                 if getattr(result, "tool_budget_exhausted", False):
                     trace.tool_budget_exhausted = True
                 trace.answer_reserve_reason = getattr(result, "answer_reserve_reason", "")
+                trace.answer_cut_off = getattr(result, "answer_cut_off", False)
 
                 # update token budget from usage stats
                 try:

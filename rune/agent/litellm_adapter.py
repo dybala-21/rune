@@ -581,6 +581,10 @@ def _build_action_schema(
     }
 
 
+# Smallest continuation worth another request.
+_MIN_CONTINUATION_TOKENS = 1024
+
+
 def _answer_request(params: dict, tools: list | None, limit: str, *, guided: bool = False, continuation: bool = False, task: bool = False) -> dict:
     """Use the same final request for budget checks and dispatch."""
     from rune.agent.prompts import SOURCE_GAP_GUIDANCE
@@ -991,6 +995,17 @@ class StreamResult:
         """Export current failure state for cross-step persistence."""
         return dict(self._tool_fail_streak), set(self._blocked_groups)
 
+    def _continuation_fits(self, text: str) -> bool:
+        """Whether the budget left can resend this context and still write a useful part of the answer."""
+        from rune.agent.request_budget import input_estimate
+        from rune.agent.timing import request_fits
+
+        request = {"model": self._model, "max_tokens": _MIN_CONTINUATION_TOKENS,
+                   "messages": [*self._messages, {"role": "assistant", "content": text}]}
+        left = self._request_tokens_limit - self._usage.input_tokens - self._usage.output_tokens
+        # The run's shared limits apply too; a refused continuation would lose the part already written.
+        return left >= input_estimate(request) + _MIN_CONTINUATION_TOKENS and request_fits(request)
+
     async def stream_text(self, *, delta: bool = True) -> AsyncIterator[str]:
         """Yield text deltas, auto-executing tool calls when encountered."""
         _max_tool_rounds = self._max_tool_rounds
@@ -1001,6 +1016,8 @@ class StreamResult:
         # Stream limits permit continuation; run-level budgets still apply.
         self.tool_round_limit_reached = False
         self.answer_reserve_reason = ""
+        # The final answer stopped at the output limit and could not be continued.
+        self.answer_cut_off = False
         _force_tool = False
         _output_recovery_count = 0
         _text_continuation = False
@@ -1425,7 +1442,8 @@ class StreamResult:
                 self.tool_budget_exhausted = True
                 break
 
-            if _answer_only and not reports_blocker and (_finish_reason == "length" or not text_this_turn.strip()):
+            # A cut-off answer is continued below; only an empty one ends here.
+            if _answer_only and not reports_blocker and not text_this_turn.strip():
                 self.tool_budget_exhausted = True
 
             if _batch_overflow or len(tool_calls_by_index) > _MAX_TOOL_CALLS_PER_RESPONSE:
@@ -1498,8 +1516,9 @@ class StreamResult:
                 # Output truncation recovery
                 if (
                     _finish_reason == "length"
-                    and not _answer_only
                     and text_this_turn
+                    # A reserved answer is the last one the budget allows, so it goes on only if it fits.
+                    and (not _answer_only or self._continuation_fits(text_this_turn))
                     and _output_recovery_count < _MAX_OUTPUT_RECOVERY
                 ):
                     _output_recovery_count += 1
@@ -1524,6 +1543,7 @@ class StreamResult:
 
                 if _finish_reason == "length":
                     self.tool_budget_exhausted = True
+                    self.answer_cut_off = True
 
             # Emit buffered text once; live text has already been delivered.
             if not _discard and text_this_turn and not _streamed_live:

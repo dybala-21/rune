@@ -66,6 +66,8 @@ class TelegramAdapter(ChannelAdapter):
     pending lifecycle, and connection status.
     """
 
+    splits_long_messages = True
+
     def __init__(
         self,
         token: str,

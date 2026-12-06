@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from rune.agent.run_outcome import explanation_warning, run_outcome
+from rune.agent.run_outcome import cut_off_warning, explanation_warning, run_outcome
 from rune.api.event_logger import append_event
 from rune.channels.registry import ChannelRegistry
 from rune.channels.types import (
@@ -708,6 +708,13 @@ class ChannelGateway:
             recipient_id=recipient_id,
         )
 
+    def _fit_for_channel(self, text: str, channel_name: str) -> str:
+        """Cut the answer only for a channel whose adapter cannot send it as several messages."""
+        adapter = self._registry.get(channel_name) if channel_name else None
+        if adapter is not None and adapter.splits_long_messages:
+            return text
+        return _truncate_for_channel(text, channel_name)
+
     async def send_to_channel(
         self, channel_name: str, recipient_id: str, content: str
     ) -> None:
@@ -838,7 +845,7 @@ class ChannelGateway:
                 log.error("scheduler_execute_failed", error=str(exc))
                 _log_event(conv_id, "agent_error", {"error": str(exc)[:200]}, run_id=run_id)
                 return "An error occurred while processing your request. Please try again."
-            response = _truncate_for_channel(response, message.metadata.get("channel_name", ""))
+            response = self._fit_for_channel(response, message.metadata.get("channel_name", ""))
             _log_event(conv_id, "agent_complete", {"success": True, "answer_length": len(response)}, run_id=run_id)
             return response
 
@@ -992,9 +999,13 @@ class ChannelGateway:
                 message_history=agent_ctx.messages if agent_ctx.messages else None,
             )
 
-            # Use the final step's text instead of repeating earlier narration.
+            # Send the answer the run settled on, as it is saved: streamed text also holds what the
+            # model said before each tool call ("I'll check that"), once per attempt.
             last_text = "".join(collected)
-            if last_text.strip():
+            final_answer = getattr(loop, "_last_answer_text", "") or ""
+            if final_answer.strip():
+                response = final_answer
+            elif last_text.strip():
                 response = last_text
             elif _prev_steps_text:
                 response = "".join(_prev_steps_text)
@@ -1062,10 +1073,7 @@ class ChannelGateway:
                 log.debug("gateway_post_process_failed", error=str(exc)[:100])
 
             # 7. Truncate response per channel max length
-            response = _truncate_for_channel(
-                response,
-                message.metadata.get("channel_name", ""),
-            )
+            response = self._fit_for_channel(response, message.metadata.get("channel_name", ""))
 
             _log_event(
                 conv_id,
@@ -1074,8 +1082,9 @@ class ChannelGateway:
                 run_id=run_id,
             )
 
-            if note := explanation_warning(trace):
-                response += f"\n\n{note}"
+            for note in (cut_off_warning(trace), explanation_warning(trace)):
+                if note:
+                    response += f"\n\n{note}"
             return response
 
         except Exception as exc:

@@ -81,6 +81,13 @@ def merge_requirement_checks(left: dict | None, right: dict | None) -> dict | No
             "components": [left, right]}
 
 
+def cut_off_warning(trace: Any) -> str:
+    """A line for a reply whose answer stopped at the output limit before it was finished."""
+    if getattr(trace, "answer_cut_off", False):
+        return "This answer stopped at the length limit before it was finished. Ask me to continue for the rest."
+    return ""
+
+
 def explanation_warning(trace: Any) -> str:
     review = getattr(trace, "explanation_review", None) or {}
     if run_outcome(trace).success and review.get("status") == "unavailable":

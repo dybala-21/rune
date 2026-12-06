@@ -129,6 +129,8 @@ class MattermostResponseFormatter(ResponseFormatter):
 class MattermostAdapter(ChannelAdapter):
     """Channel adapter for Mattermost via WebSocket and REST API."""
 
+    splits_long_messages = True
+
     def __init__(
         self,
         url: str,

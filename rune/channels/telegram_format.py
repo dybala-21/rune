@@ -6,17 +6,65 @@ numbers, and tables are sent row by row.
 
 Messages are split between blocks so a split never lands inside a tag. A single block longer than
 the limit is sent as escaped plain text, split at line breaks.
+
+Emphasis follows the CJK-friendly amendment to CommonMark
+(https://github.com/tats-u/markdown-cjk-friendly/blob/main/specification.md, commonmark-spec#650):
+plain CommonMark leaves "**`and`**를" or "**“인용”**로" unbold because the closing run sits between
+punctuation and a letter, which happens all the time in languages written without spaces.
 """
 
 from __future__ import annotations
 
 import html
+import types
+import unicodedata
 from typing import Any
 
 from markdown_it import MarkdownIt
+from markdown_it.common.utils import isMdAsciiPunct, isPunctChar, isWhiteSpace
+from markdown_it.rules_inline.state_inline import Scanned, StateInline
 from markdown_it.token import Token
 
+
+def _cjk(char: str) -> bool:
+    """East Asian wide, fullwidth or halfwidth, leaving out symbols such as emoji (spec 2.1)."""
+    return unicodedata.east_asian_width(char) in {"W", "F", "H"} and unicodedata.category(char) != "So"
+
+
+class _CjkFriendlyState(StateInline):
+    def scanDelims(self, start: int, canSplitWord: bool) -> Scanned:  # noqa: N802, N803 - markdown-it names
+        pos = start
+        marker = self.src[start]
+        last = self.src[start - 1] if start > 0 else " "
+        while pos < self.posMax and self.src[pos] == marker:
+            pos += 1
+        following = self.src[pos] if pos < self.posMax else " "
+
+        def punct(char: str) -> bool:
+            return isMdAsciiPunct(ord(char)) or isPunctChar(char)
+
+        last_space, next_space = isWhiteSpace(ord(last)), isWhiteSpace(ord(following))
+        last_punct, next_punct = punct(last), punct(following)
+        last_plain_punct = last_punct and not _cjk(last)
+        next_plain_punct = next_punct and not _cjk(following)
+        left = not next_space and (not next_plain_punct or last_space or last_plain_punct or _cjk(last))
+        right = not last_space and (not last_plain_punct or next_space or next_plain_punct or _cjk(following))
+        can_open = left and (canSplitWord or not right or last_punct)
+        can_close = right and (canSplitWord or not left or next_punct)
+        return Scanned(can_open, can_close, pos - start)
+
+
+def _parse_inline(self: Any, src: str, md: MarkdownIt, env: Any, tokens: list[Token]) -> list[Token]:
+    state = _CjkFriendlyState(src, md, env, tokens)
+    self.tokenize(state)
+    for rule in self.ruler2.getRules(""):
+        rule(state)
+    return state.tokens
+
+
 _PARSER = MarkdownIt("commonmark").enable(["table", "strikethrough"])
+# Only this parser's inline pass uses the amended rule; markdown-it builds the state inside parse().
+_PARSER.inline.parse = types.MethodType(_parse_inline, _PARSER.inline)  # type: ignore[method-assign]
 _SCHEMES = ("http://", "https://", "mailto:", "tg://")
 _INLINE_TAGS = {"strong": "b", "em": "i", "s": "s"}
 
