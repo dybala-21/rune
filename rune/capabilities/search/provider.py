@@ -29,6 +29,10 @@ class SearchOptions:
     site: str | None = None
 
 
+class SearchRefused(RuntimeError):
+    """The search service answered with a block or a bot check instead of results."""
+
+
 class SearchProvider(ABC):
     """Abstract base for all search providers."""
 

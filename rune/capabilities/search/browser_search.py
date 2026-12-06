@@ -11,7 +11,12 @@ from typing import Any
 from urllib.parse import quote as url_quote
 
 from rune.capabilities.search.duckduckgo import _FRESHNESS_MAP, parse_ddg_lite_results
-from rune.capabilities.search.provider import SearchOptions, SearchProvider, SearchResult
+from rune.capabilities.search.provider import (
+    SearchOptions,
+    SearchProvider,
+    SearchRefused,
+    SearchResult,
+)
 from rune.utils.logger import get_logger
 
 log = get_logger(__name__)
@@ -75,17 +80,17 @@ class BrowserSearchProvider(SearchProvider):
             if block_status == "ratelimit":
                 log.debug("browser_search_rate_limited")
                 await asyncio.sleep(5.0)
-                await page.goto(url, wait_until="domcontentloaded", timeout=10_000)
+                response = await page.goto(url, wait_until="domcontentloaded", timeout=10_000)
                 html = await page.content()
-                return parse_ddg_lite_results(html, options.max_results)
+                block_status = _detect_block(html, response.status if response else 200)
+                if block_status == "ok":
+                    return parse_ddg_lite_results(html, options.max_results)
 
-            # captcha / blocked
-            log.debug("browser_search_blocked", status=block_status)
-            return []
+            raise SearchRefused(f"DuckDuckGo refused the browser search ({block_status})")
 
         except Exception as exc:
-            log.error("browser_search_failed", error=str(exc))
-            return []
+            log.warning("browser_search_failed", error=str(exc))
+            raise
         finally:
             if page is not None:
                 self._pool.release(page)
