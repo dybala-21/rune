@@ -17,7 +17,12 @@ from rune.capabilities.fetch_state import current_fetch_state
 from rune.capabilities.json_records import RecordQuery, query_records, record_paths
 from rune.capabilities.registry import CapabilityRegistry
 from rune.capabilities.search.duckduckgo import DuckDuckGoSearchProvider
-from rune.capabilities.search.provider import SearchOptions, SearchProvider, SearchResult
+from rune.capabilities.search.provider import (
+    SearchOptions,
+    SearchProvider,
+    SearchRefused,
+    SearchResult,
+)
 from rune.capabilities.types import CapabilityDefinition
 from rune.types import CapabilityResult, Domain, RiskLevel
 from rune.utils.logger import get_logger
@@ -42,16 +47,17 @@ class _AutoSearchProvider(SearchProvider):
 
     async def search(self, options: SearchOptions) -> list[SearchResult]:
         last_error: Exception | None = None
+        answered = False
         for provider in self._providers:
             if self._failure_counts.get(provider.name, 0) >= _MAX_CONSECUTIVE_FAILURES:
                 log.debug("provider_skipped_consecutive_failures", provider=provider.name)
                 continue
             try:
                 results = await provider.search(options)
+                self._failure_counts[provider.name] = 0
                 if results:
-                    self._failure_counts[provider.name] = 0
                     return results
-                # Empty results - not a failure, but try next provider
+                answered = True  # a real empty result; the next provider may still find something
             except Exception as exc:
                 count = self._failure_counts.get(provider.name, 0) + 1
                 self._failure_counts[provider.name] = count
@@ -62,9 +68,11 @@ class _AutoSearchProvider(SearchProvider):
                     consecutive_failures=count,
                 )
                 last_error = exc
-        if last_error:
-            log.debug("all_search_providers_failed", last_error=str(last_error))
-        return []
+        if answered:
+            return []
+        # No provider gave an answer, so "nothing found" would be untrue.
+        log.warning("all_search_providers_failed", last_error=str(last_error))
+        raise last_error or SearchRefused("every search provider is failing; none was tried")
 
 
 def build_search_provider(
@@ -322,7 +330,16 @@ async def web_search(params: WebSearchParams) -> CapabilityResult:
     )
 
     provider = get_search_provider()
-    results = await provider.search(options)
+    try:
+        results = await provider.search(options)
+    except Exception as exc:
+        log.warning("web_search_unavailable", error=str(exc)[:200])
+        return CapabilityResult(
+            success=False,
+            error=(f"Web search did not run: {exc}. This is not an empty result, so do not report that "
+                   "nothing was found. Open a known page with web_fetch or the browser instead."),
+            metadata={"query": params.query, "count": 0, "unavailable": True},
+        )
 
     if not results:
         return CapabilityResult(

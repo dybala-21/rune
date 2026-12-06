@@ -285,3 +285,50 @@ async def test_non_simple_goal_runs_primary_from_the_start(anthropic_lane) -> No
 
     assert trace.reason == "completed"
     assert all(c["model"] == PRIMARY for c in factory.constructions)
+
+
+class _ReservedStream(_FakeStream):
+    """A fast-lane step whose answer the round cap forced."""
+
+    answer_reserve_reason = "tool_rounds"
+
+
+@pytest.mark.asyncio
+async def test_forced_answer_without_a_source_retries_on_primary(anthropic_lane, monkeypatch) -> None:
+    """The cap forced an answer before any page was read: retry on the primary, don't send it."""
+    factory = _SearchingAgentFactory(step_texts=[ANSWER])
+    built = factory.__call__
+
+    def build(model: str, **kwargs: Any) -> Any:
+        agent = built(model, **kwargs)
+        if len(factory.constructions) == 1:
+            run_stream = agent.run_stream
+
+            @asynccontextmanager
+            async def reserved(goal: str, **kw: Any):
+                async with run_stream(goal, **kw) as stream:
+                    yield _ReservedStream(stream._text)
+
+            agent.run_stream = reserved
+        return agent
+
+    from rune.capabilities.registry import get_capability_registry
+    monkeypatch.setattr(get_capability_registry(), "execute", _fake_execute)
+    loop = _loop()
+    current = ClassificationResult(goal_type="web", confidence=0.95, tier=2, reason="test",
+                                   needs_web_evidence=True, needs_current_source=True)
+
+    with patch("rune.agent.loop.LiteLLMAgent", build):
+        await loop._execute_loop(
+            goal="오늘 샌디스크 주가",
+            system_prompt="test",
+            tools=["web_search", "web_fetch", "think"],
+            max_iterations=6,
+            classification=current,
+        )
+
+    assert factory.constructions[0]["model"] == _fast_model()
+    assert factory.constructions[0]["max_tool_rounds"] == 3
+    assert len(factory.constructions) >= 2
+    assert factory.constructions[1]["model"] == PRIMARY
+    assert factory.constructions[1]["max_tool_rounds"] >= 12

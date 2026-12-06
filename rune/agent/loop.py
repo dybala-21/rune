@@ -300,6 +300,21 @@ def _repo_scale_workspace(cwd: str = ".") -> bool:
         return False
 
 
+def _cap_retry_messages(seed: list[Any], msgs: list[Any]) -> list[Any]:
+    """The seed history plus what the cut-off fast attempt found, for the retry on the primary model."""
+    messages = [dict(m) if isinstance(m, dict) else m for m in seed]
+    if handoff := _cap_handoff_facts(msgs):
+        messages.append({
+            "role": "user",
+            "content": (
+                "[Budget-limited first attempt was cut off; retrying "
+                "with a larger tool budget] Facts from that attempt — "
+                "do not repeat approaches marked FAILED:\n" + handoff
+            ),
+        })
+    return messages
+
+
 def _cap_handoff_facts(msgs: list[Any]) -> str:
     """Carry tool/target/outcome facts into a fresh retry without its failed trajectory."""
     pending: list[str] = []
@@ -2930,17 +2945,7 @@ class NativeAgentLoop(EventEmitter):
                     _cap_upshift_pending = True
                     # Let the retry establish its own cap verdict.
                     trace.tool_budget_exhausted = False
-                    handoff = _cap_handoff_facts(result.all_messages())
-                    messages = [dict(m) if isinstance(m, dict) else m for m in _seed_messages]
-                    if handoff:
-                        messages.append({
-                            "role": "user",
-                            "content": (
-                                "[Budget-limited first attempt was cut off; retrying "
-                                "with a larger tool budget] Facts from that attempt — "
-                                "do not repeat approaches marked FAILED:\n" + handoff
-                            ),
-                        })
+                    messages = _cap_retry_messages(_seed_messages, result.all_messages())
                     log.info("cap_upshift_scheduled", step=self._step)
                     continue
 
@@ -3054,6 +3059,15 @@ class NativeAgentLoop(EventEmitter):
                 intent_contract = resolve_intent_contract(classification, classification.confidence)
                 if output_text and output_text.strip() and (blocker := web_grounding.blocker(output_text, goal)):
                     self._record_completion_block("Source retrieval", blocker)
+                    if _fast_lane_active and _seed_messages is not None and trace.answer_reserve_reason:
+                        # The fast lane's small budget forced this answer before a source was read.
+                        # Retry on the primary model with the full budget instead of sending it.
+                        _cap_upshift_pending = True
+                        trace.answer_reserve_reason = ""
+                        self._last_answer_text = ""
+                        messages = _cap_retry_messages(_seed_messages, result.all_messages())
+                        log.info("cap_upshift_scheduled", step=self._step, trigger="source_check")
+                        continue
                     if web_grounding.repairs >= 1 or trace.answer_reserve_reason:
                         trace.reason = "completed_gate_warnings"
                         trace.final_step = self._step

@@ -10,7 +10,12 @@ import re
 
 import httpx
 
-from rune.capabilities.search.provider import SearchOptions, SearchProvider, SearchResult
+from rune.capabilities.search.provider import (
+    SearchOptions,
+    SearchProvider,
+    SearchRefused,
+    SearchResult,
+)
 from rune.utils.logger import get_logger
 
 log = get_logger(__name__)
@@ -124,8 +129,9 @@ class DuckDuckGoSearchProvider(SearchProvider):
                 data=body_params,
                 headers=headers,
             )
-            if not resp.is_success:
-                raise RuntimeError(f"DuckDuckGo Lite error ({resp.status_code})")
             html = resp.text
+            # A bot check comes back as HTTP 202 with a challenge form and no results.
+            if resp.status_code != 200 or "challenge-form" in html:
+                raise SearchRefused(f"DuckDuckGo refused the search (HTTP {resp.status_code})")
 
         return parse_ddg_lite_results(html, options.max_results)

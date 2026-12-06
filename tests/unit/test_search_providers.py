@@ -62,3 +62,69 @@ def test_unknown_date_filters_are_rejected():
 
     with pytest.raises(ValidationError):
         WebSearchParams(query="report", freshness="yesterday")
+
+
+CHALLENGE = '<form id="challenge-form" action="//duckduckgo.com/anomaly.js" method="POST">Select all squares containing a duck</form>'
+
+
+_CLIENT = httpx.AsyncClient
+
+
+def _ddg_answering(monkeypatch, status, html):
+    client = _CLIENT
+    monkeypatch.setattr(httpx, "AsyncClient",
+                        lambda **kw: client(transport=httpx.MockTransport(lambda r: httpx.Response(status, text=html)), **kw))
+
+
+async def test_a_bot_check_is_a_refusal_not_an_empty_result(monkeypatch):
+    from rune.capabilities.search.duckduckgo import DuckDuckGoSearchProvider
+    from rune.capabilities.search.provider import SearchRefused
+
+    for status, html in [(202, CHALLENGE), (200, CHALLENGE), (403, "")]:
+        _ddg_answering(monkeypatch, status, html)
+        with pytest.raises(SearchRefused):
+            await DuckDuckGoSearchProvider().search(SearchOptions(query="weather"))
+    _ddg_answering(monkeypatch, 200, "<table></table>")
+    assert await DuckDuckGoSearchProvider().search(SearchOptions(query="weather")) == []
+
+
+async def test_the_browser_fallback_says_when_it_was_blocked(monkeypatch):
+    from rune.capabilities.search.provider import SearchRefused
+
+    page = SimpleNamespace(goto=AsyncMock(side_effect=[SimpleNamespace(status=429), SimpleNamespace(status=429)]),
+                           content=AsyncMock(return_value=""))
+    pool = SimpleNamespace(acquire=AsyncMock(return_value=page), release=Mock())
+    monkeypatch.setattr("rune.capabilities.search.browser_search.asyncio.sleep", AsyncMock())
+    with pytest.raises(SearchRefused):
+        await BrowserSearchProvider(pool).search(SearchOptions(query="weather"))
+    pool.release.assert_called_once_with(page)
+
+    page.goto = AsyncMock(return_value=SimpleNamespace(status=202))
+    page.content = AsyncMock(return_value=CHALLENGE)
+    with pytest.raises(SearchRefused):
+        await BrowserSearchProvider(pool).search(SearchOptions(query="weather"))
+
+
+async def test_the_chain_reports_nothing_found_only_when_a_provider_answered():
+    from rune.capabilities.search.provider import SearchRefused
+    from rune.capabilities.web import _AutoSearchProvider
+
+    def provider(name, **behaviour):
+        return SimpleNamespace(name=name, search=AsyncMock(**behaviour))
+
+    refused = SearchRefused("bot check")
+    chain = _AutoSearchProvider([provider("a", side_effect=refused), provider("b", side_effect=refused)])
+    with pytest.raises(SearchRefused):
+        await chain.search(SearchOptions(query="weather"))
+    chain = _AutoSearchProvider([provider("a", side_effect=refused), provider("b", return_value=[])])
+    assert await chain.search(SearchOptions(query="weather")) == []
+
+
+async def test_web_search_tells_the_model_the_search_did_not_run(monkeypatch):
+    from rune.capabilities.search.provider import SearchRefused
+
+    provider = SimpleNamespace(search=AsyncMock(side_effect=SearchRefused("DuckDuckGo refused the search (HTTP 202)")))
+    monkeypatch.setattr("rune.capabilities.web.get_search_provider", lambda: provider)
+    result = await web_search(WebSearchParams(query="weather"))
+    assert not result.success and "did not run" in result.error and "HTTP 202" in result.error
+    assert "No search results found" not in (result.output or "")
