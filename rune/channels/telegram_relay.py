@@ -57,6 +57,8 @@ def relay_url() -> str | None:
 
 
 class RelayTelegramAdapter(ChannelAdapter):
+
+    splits_long_messages = True
     def __init__(self, url: str, *, client: httpx.AsyncClient | None = None) -> None:
         # The relay already keeps everyone but the owner out.
         super().__init__(allowed_users=None)

@@ -185,7 +185,8 @@ async def test_answer_reserve_cannot_restart_tools_or_claim_truncated_completion
 
     async def completion(**kwargs):
         calls.append(kwargs)
-        assert len(calls) <= 2
+        # Only a cut-off answer is sent on, and its continuation can never call a tool again.
+        assert len(calls) <= 2 or (reply == "truncated" and not kwargs.get("tools"))
 
         async def response():
             if len(calls) == 1 or reply == "tool":
@@ -199,9 +200,11 @@ async def test_answer_reserve_cannot_restart_tools_or_claim_truncated_completion
     monkeypatch.setattr("litellm.acompletion", completion)
     async for _ in stream.stream_text():
         pass
-    assert len(calls) == 2
+    # A truncated reply is continued while the budget covers it (two tries), then reported as cut off.
+    assert len(calls) == (4 if reply == "truncated" else 2)
     execute.assert_awaited_once()
     assert stream.tool_budget_exhausted
+    assert stream.answer_cut_off == (reply == "truncated")
 
 
 @pytest.mark.parametrize("guided", [False, True])

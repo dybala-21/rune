@@ -120,6 +120,8 @@ class LINEResponseFormatter(ResponseFormatter):
 class LINEAdapter(ChannelAdapter):
     """Channel adapter for LINE via the Messaging API."""
 
+    splits_long_messages = True
+
     def __init__(
         self,
         channel_access_token: str,

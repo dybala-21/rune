@@ -248,6 +248,7 @@ class CompletionTrace:
     tool_budget_exhausted: bool = False
     # Retrieval stopped early to leave room for the final answer.
     answer_reserve_reason: str = ""
+    answer_cut_off: bool = False
     # Test freshness after code changes, not task coverage. None if no code changed.
     tests_passed_after_edit: bool | None = None
     # Tool-event verification state, when available.

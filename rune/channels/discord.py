@@ -56,6 +56,8 @@ class DiscordResponseFormatter(ResponseFormatter):
 class DiscordAdapter(ChannelAdapter):
     """Channel adapter for Discord via discord.py."""
 
+    splits_long_messages = True
+
     def __init__(self, token: str, *,
                  allowed_users: list[str] | None = None) -> None:
         super().__init__(allowed_users=allowed_users)

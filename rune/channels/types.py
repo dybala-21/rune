@@ -149,6 +149,9 @@ class ChannelAdapter(ABC):
     - ``_cleanup_pending()``: auto-deny approvals, resolve questions on disconnect
     """
 
+    # True when send() splits a long text into several messages itself, so nothing needs cutting first.
+    splits_long_messages: bool = False
+
     def __init__(
         self,
         *,

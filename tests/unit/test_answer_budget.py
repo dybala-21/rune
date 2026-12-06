@@ -164,7 +164,9 @@ async def test_budget_reply_cannot_restart_work_or_bypass_shared_limits(monkeypa
             _ = [part async for part in stream.stream_text()]
             assert stream.tool_budget_exhausted
     assert len(executed) == 1
-    assert len(requests) == (1 if reply == "shared_limit" else 2)
+    # A cut-off reply gets one continuation the small budget can still cover, without tools.
+    assert len(requests) == {"shared_limit": 1, "truncated": 3}.get(reply, 2)
+    assert all(not request.get("tools") for request in requests[2:])
 
 
 async def test_compatibility_retry_keeps_the_final_reply_and_evidence(monkeypatch):
