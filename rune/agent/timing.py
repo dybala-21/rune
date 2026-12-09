@@ -182,6 +182,19 @@ def _record_usage(run: dict, row: dict, response: Any, *, streaming: bool, reque
             scope["cost_reservations"][reservation] = max(0, scope["cost_reservations"][reservation] - (cost - (old_cost or 0)))
 
 
+def record_tool_fee(model: str, usd: float | None, *, calls: int = 1) -> None:
+    """Add a server tool's per-call fee (a web search) that token usage does not include."""
+    run = _current.get()
+    if run is None or not calls:
+        return
+    for scope in scopes(run):
+        for totals in (scope["usage"], scope["usage"]["by_model"].setdefault(model, _usage_totals())):
+            if usd is None:
+                totals["unpriced_calls"] += 1  # the run's cost is then reported as incomplete
+            else:
+                totals["cost_usd"] += usd
+
+
 @contextmanager
 def timing_phase(name: str):
     token = _phase.set(name)

@@ -176,7 +176,6 @@ class RuneDaemon:
         self._engagement_tracker: Any = None
 
         # Browser subsystem references
-        self._browser_page_pool: Any = None
 
         # Process lock path
         self._lock_path: Path | None = None
@@ -417,8 +416,6 @@ class RuneDaemon:
         except Exception as exc:
             log.warning("autonomous_executor_init_failed", error=str(exc))
 
-        await self._init_browser_subsystems()
-
         await self._start_api_server()
         self._connections.start("mcp", self._initialize_mcp_bridge)
         self._connections.start("channels", self._start_channel_adapters)
@@ -458,7 +455,6 @@ class RuneDaemon:
         self._executor_flush_task = None
         if self._autonomous_executor is not None:
             await cleanup.run("executor_state", self._persist_executor_state)
-        await cleanup.run("browser", self._shutdown_browser_subsystems)
         await cleanup.run("mcp", self._shutdown_mcp_bridge)
 
         if self._engagement_tracker is not None:
@@ -483,38 +479,6 @@ class RuneDaemon:
         if self._memory_store is not None and hasattr(self._memory_store, "close"):
             await cleanup.run("memory_store", self._memory_store.close)
         cleanup.check()
-
-    # browser subsystem init/shutdown
-
-    async def _init_browser_subsystems(self) -> None:
-        """Start the browser search pool; agent runs own their browser sessions."""
-        try:
-            from rune.capabilities.search.browser_page_pool import BrowserPagePool
-            from rune.capabilities.web import build_search_provider, set_search_provider
-            from rune.config.loader import get_config
-
-            search_cfg = get_config().search
-            self._browser_page_pool = BrowserPagePool(max_pages=search_cfg.max_concurrent)
-
-            # Rebuild search provider with the page pool for browser fallback.
-            provider = build_search_provider(
-                provider_config=search_cfg.provider,
-                page_pool=self._browser_page_pool,
-            )
-            set_search_provider(provider)
-            log.info("subsystem_initialised", name="browser_page_pool")
-        except Exception as exc:
-            log.warning("browser_page_pool_init_failed", error=str(exc))
-
-    async def _shutdown_browser_subsystems(self) -> None:
-        """Destroy the search page pool."""
-        if self._browser_page_pool is not None:
-            try:
-                await self._browser_page_pool.destroy()
-                log.info("subsystem_shutdown", name="browser_page_pool")
-            except Exception as exc:
-                log.warning("browser_page_pool_shutdown_failed", error=str(exc))
-            self._browser_page_pool = None
 
     # orphaned run cleanup
 

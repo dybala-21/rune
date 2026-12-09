@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import re
+import time
 from datetime import UTC, datetime
 from html import unescape
 from typing import Any, Literal
@@ -16,7 +17,6 @@ from pydantic import BaseModel, Field
 from rune.capabilities.fetch_state import current_fetch_state
 from rune.capabilities.json_records import RecordQuery, query_records, record_paths
 from rune.capabilities.registry import CapabilityRegistry
-from rune.capabilities.search.duckduckgo import DuckDuckGoSearchProvider
 from rune.capabilities.search.provider import (
     SearchOptions,
     SearchProvider,
@@ -32,14 +32,21 @@ log = get_logger(__name__)
 # Search provider chain
 
 _MAX_CONSECUTIVE_FAILURES = 3
+# Failures count across searches: the chain is rebuilt per search, the services are not.
+_failure_counts: dict[str, int] = {}
+# A service that failed three times in a row is skipped for a minute, then tried again: a rate
+# limit or an outage passes, and skipping it until restart would leave only the paid fallbacks.
+_RETRY_FAILING_AFTER = 60.0
+_failing_since: dict[str, float] = {}
 
 
 class _AutoSearchProvider(SearchProvider):
     """Fallback chain: tries providers in order, skips after repeated failures."""
 
-    def __init__(self, providers: list[SearchProvider]) -> None:
+    def __init__(self, providers: list[SearchProvider], *, consent: str = "") -> None:
         self._providers = providers
-        self._failure_counts: dict[str, int] = {}
+        self.consent = consent
+        self.skipped: list[str] = []
 
     @property
     def name(self) -> str:  # noqa: D102
@@ -49,91 +56,69 @@ class _AutoSearchProvider(SearchProvider):
         last_error: Exception | None = None
         answered = False
         for provider in self._providers:
-            if self._failure_counts.get(provider.name, 0) >= _MAX_CONSECUTIVE_FAILURES:
+            failing_since = _failing_since.get(provider.name)
+            if (failing_since is not None and time.monotonic() - failing_since < _RETRY_FAILING_AFTER
+                    and provider is not self._providers[-1]):
                 log.debug("provider_skipped_consecutive_failures", provider=provider.name)
+                self.skipped.append(f"{provider.name} (failed {_MAX_CONSECUTIVE_FAILURES} times in a row)")
                 continue
             try:
                 results = await provider.search(options)
-                self._failure_counts[provider.name] = 0
+                _failure_counts[provider.name] = 0
+                _failing_since.pop(provider.name, None)
                 if results:
                     return results
                 answered = True  # a real empty result; the next provider may still find something
             except Exception as exc:
-                count = self._failure_counts.get(provider.name, 0) + 1
-                self._failure_counts[provider.name] = count
-                log.debug(
-                    "search_provider_failed",
-                    provider=provider.name,
-                    error=str(exc),
-                    consecutive_failures=count,
-                )
+                count = _failure_counts.get(provider.name, 0) + 1
+                _failure_counts[provider.name] = count
+                if count >= _MAX_CONSECUTIVE_FAILURES:
+                    _failing_since[provider.name] = time.monotonic()
+                log.warning("search_provider_failed", provider=provider.name, error=str(exc)[:300],
+                            consecutive_failures=count)
+                self.skipped.append(f"{provider.name}: {str(exc)[:200]}")
                 last_error = exc
         if answered:
             return []
         # No provider gave an answer, so "nothing found" would be untrue.
         log.warning("all_search_providers_failed", last_error=str(last_error))
+        if len(self.skipped) > 1:
+            # Name every service that failed, not only the last: the first is usually the one to fix.
+            raise SearchRefused("every search service failed: " + "; ".join(self.skipped))
         raise last_error or SearchRefused("every search provider is failing; none was tried")
 
 
-def build_search_provider(
-    provider_config: str = "auto",
-    page_pool: Any | None = None,
-) -> SearchProvider:
-    """Build a search provider based on configuration.
+class _NoSearch(SearchProvider):
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
 
-    Args:
-        provider_config: "auto", "duckduckgo", "brave", or "browser".
-        page_pool: Optional browser page pool for browser-based fallback.
-    """
-    if provider_config == "duckduckgo":
-        return DuckDuckGoSearchProvider()
+    @property
+    def name(self) -> str:  # noqa: D102
+        return "none"
 
-    if provider_config == "brave":
-        api_key = os.environ.get("BRAVE_API_KEY", "")
-        if not api_key:
-            log.warning("brave_api_key_missing_falling_back_to_duckduckgo")
-            return DuckDuckGoSearchProvider()
-        from rune.capabilities.search.brave import BraveSearchProvider
-        return BraveSearchProvider(api_key)
-
-    if provider_config == "browser":
-        if page_pool is None:
-            log.warning("page_pool_missing_falling_back_to_duckduckgo")
-            return DuckDuckGoSearchProvider()
-        from rune.capabilities.search.browser_search import BrowserSearchProvider
-        return BrowserSearchProvider(page_pool)
-
-    # "auto" - build fallback chain: DDG -> Brave (if key) -> Browser (if pool)
-    providers: list[SearchProvider] = [DuckDuckGoSearchProvider()]
-
-    api_key = os.environ.get("BRAVE_API_KEY", "")
-    if api_key:
-        from rune.capabilities.search.brave import BraveSearchProvider
-        providers.insert(0, BraveSearchProvider(api_key))
-
-    if page_pool is not None:
-        from rune.capabilities.search.browser_search import BrowserSearchProvider
-        providers.append(BrowserSearchProvider(page_pool))
-
-    if len(providers) == 1:
-        return providers[0]
-    return _AutoSearchProvider(providers)
+    async def search(self, options: SearchOptions) -> list[SearchResult]:
+        raise SearchRefused(self.reason)
 
 
-# Module-level provider instance - lazily initialised on first search.
+def build_search_provider() -> SearchProvider:
+    """The chain for this search: keys and the selected model can change while the engine runs."""
+    from rune.capabilities.search.selection import plan_search
+
+    plan = plan_search()
+    if plan.unavailable:
+        return _NoSearch(plan.unavailable)
+    return _AutoSearchProvider(plan.providers, consent=plan.consent)
+
+
+# Set by tests and embedders to pin one provider.
 _search_provider: SearchProvider | None = None
 
 
 def get_search_provider() -> SearchProvider:
-    """Return the module-level search provider, creating it on first use."""
-    global _search_provider  # noqa: PLW0603
-    if _search_provider is None:
-        _search_provider = build_search_provider()
-    return _search_provider
+    return _search_provider if _search_provider is not None else build_search_provider()
 
 
-def set_search_provider(provider: SearchProvider) -> None:
-    """Override the module-level search provider (called during init)."""
+def set_search_provider(provider: SearchProvider | None) -> None:
     global _search_provider  # noqa: PLW0603
     _search_provider = provider
 
@@ -318,6 +303,14 @@ def _origin(url: str) -> tuple | None:
 
 # Capability implementations
 
+# The same search within ten minutes reuses its results: a retried turn must not pay twice.
+_RECENT_SECONDS = 600
+_SearchKey = tuple[str, int, str | None, str | None]
+_recent_searches: dict[_SearchKey, tuple[float, list[SearchResult]]] = {}
+# The same search asked again while it runs waits for that one instead of paying twice.
+_searching: dict[_SearchKey, asyncio.Future[list[SearchResult]]] = {}
+
+
 async def web_search(params: WebSearchParams) -> CapabilityResult:
     """Search the web using the configured provider chain."""
     log.debug("web_search", query=params.query, max_results=params.max_results)
@@ -329,17 +322,51 @@ async def web_search(params: WebSearchParams) -> CapabilityResult:
         site=params.site or None,
     )
 
-    provider = get_search_provider()
-    try:
-        results = await provider.search(options)
-    except Exception as exc:
-        log.warning("web_search_unavailable", error=str(exc)[:200])
-        return CapabilityResult(
-            success=False,
-            error=(f"Web search did not run: {exc}. This is not an empty result, so do not report that "
-                   "nothing was found. Open a known page with web_fetch or the browser instead."),
-            metadata={"query": params.query, "count": 0, "unavailable": True},
-        )
+    from rune.capabilities.search import selection
+    from rune.config import get_config
+    from rune.safety.approval_context import was_approved
+
+    now = asyncio.get_running_loop().time()
+    for stale in [k for k, (at, _) in _recent_searches.items() if now - at >= _RECENT_SECONDS]:
+        del _recent_searches[stale]
+    key: _SearchKey = (options.query.strip(), options.max_results, options.freshness, options.site)
+    provider: SearchProvider | None = None
+    if key in _recent_searches:
+        results = _recent_searches[key][1]
+    else:
+        provider = get_search_provider()
+        consent = getattr(provider, "consent", "")
+        if isinstance(consent, str) and consent:
+            if not was_approved():
+                # The tool adapter asks the owner and runs this call again once approved.
+                return CapabilityResult(success=False, error=consent, metadata={
+                    "requires_approval": True, "reason": consent, "query": params.query})
+            selection.grant_cloud_consent()
+        limit = get_config().search.daily_limit
+        if not isinstance(provider, _NoSearch) and selection.searches_today() >= limit:
+            return CapabilityResult(
+                success=False,
+                error=(f"Web search did not run: today's limit of {limit} searches is used up "
+                       "(search.dailyLimit). Say so instead of answering from memory."),
+                metadata={"query": params.query, "count": 0, "unavailable": True},
+            )
+        try:
+            running = _searching.get(key)
+            if running is None:
+                if not isinstance(provider, _NoSearch):
+                    selection.count_search()
+                running = _searching[key] = asyncio.ensure_future(provider.search(options))
+                running.add_done_callback(lambda _, key=key: _searching.pop(key, None))
+            results = await asyncio.shield(running)
+        except Exception as exc:
+            log.warning("web_search_unavailable", error=str(exc)[:200])
+            return CapabilityResult(
+                success=False,
+                error=(f"Web search did not run: {exc}. This is not an empty result, so do not report that "
+                       "nothing was found. Open a known page with web_fetch or the browser instead."),
+                metadata={"query": params.query, "count": 0, "unavailable": True},
+            )
+        _recent_searches[key] = (now, results)
 
     if not results:
         return CapabilityResult(
@@ -352,6 +379,10 @@ async def web_search(params: WebSearchParams) -> CapabilityResult:
         "Search excerpts are indexed snapshots, not live readings. Confirm current values "
         "and their observation time on the source page or API.", "",
     ]
+    skipped = getattr(provider, "skipped", None)
+    if isinstance(skipped, list) and skipped:
+        lines[1:1] = [f"Some search services failed first: {'; '.join(skipped)}. Tell the owner once if a "
+                      "configured service keeps failing."]
     for i, r in enumerate(results, 1):
         lines.append(f"{i}. {r.title}")
         lines.append(f"   {r.url}")
@@ -500,6 +531,10 @@ async def web_fetch(params: WebFetchParams) -> CapabilityResult:
     return result
 
 
+class _SiteClosed(Exception):
+    """A redirect led to a page rune.safety.site_rules closes."""
+
+
 async def _fetch_response(params: WebFetchParams, attempt: dict, *, allowed_origin: tuple | None = None) -> CapabilityResult:
     """Fetch a URL; preserve short responses and isolate transient failures."""
     import httpx
@@ -514,6 +549,15 @@ async def _fetch_response(params: WebFetchParams, attempt: dict, *, allowed_orig
             metadata={"status_code": 0, "skipped": True, "retry_after_seconds": round(delay, 1)},
         )
     log.debug("web_fetch", url=params.url, selector=params.selector)
+    from rune.safety.site_rules import closed
+
+    if reason := closed(params.url):
+        return CapabilityResult(success=False, error=f"Not fetched: {reason}.",
+                                metadata={"url": params.url, "status_code": 0, "skipped": True, "site_closed": True})
+
+    async def refuse_closed(request: Any) -> None:
+        if reason := closed(str(request.url)):
+            raise _SiteClosed(reason)
 
     try:
         headers = {
@@ -524,6 +568,7 @@ async def _fetch_response(params: WebFetchParams, attempt: dict, *, allowed_orig
             timeout=30.0,
             follow_redirects=allowed_origin is None and (params.method or "GET").upper() in {"GET", "HEAD"},
             max_redirects=5,
+            event_hooks={"request": [refuse_closed]},
         ) as client:
             method = (params.method or "GET").upper()
             if method != "GET":
@@ -703,6 +748,9 @@ async def _fetch_response(params: WebFetchParams, attempt: dict, *, allowed_orig
             },
         )
 
+    except _SiteClosed as exc:
+        return CapabilityResult(success=False, error=f"Not fetched: the page redirected to a closed page: {exc}.",
+                                metadata={"url": params.url, "status_code": 0, "site_closed": True})
     except httpx.HTTPStatusError as exc:
         if state is not None and (exc.response.status_code == 429 or exc.response.status_code >= 500):
             state.failed(params.url)

@@ -54,6 +54,15 @@ def reset_singletons():
     # Reset config
     from rune.config.loader import reset_config
     reset_config()
+    # Web search keeps recent results, failure counts and a consent grant per process
+    import rune.capabilities.search.selection as search_selection
+    import rune.capabilities.web as web_mod
+    web_mod._recent_searches.clear()
+    web_mod._failure_counts.clear()
+    web_mod._failing_since.clear()
+    web_mod._searching.clear()
+    web_mod._search_provider = None
+    search_selection._consented = False
     # Reset prediction engine (prevents real tool_call_log data from leaking into tests)
     import rune.proactive.prediction.engine as pe_mod
     pe_mod._engine = None

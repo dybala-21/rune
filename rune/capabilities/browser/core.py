@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, cast
 from urllib.parse import urlparse
 
@@ -32,7 +33,39 @@ def _validate_browser_url(url: str) -> str | None:
         return f"Malformed URL: {url}"
     if parsed.scheme not in _ALLOWED_SCHEMES:
         return f"Blocked URL scheme '{parsed.scheme}' — only http/https allowed"
-    return None
+    from rune.safety.site_rules import closed
+
+    return closed(url)
+
+
+async def _refuse_closed_pages(context: Any, first_page: Any) -> None:
+    """Links, redirects and scripts can reach a page the navigate check never saw: Chromium refuses
+    them itself. Playwright routing would also do it, but any route turns off the HTTP cache."""
+    from rune.safety.site_rules import blocked_url_patterns
+
+    patterns = blocked_url_patterns()
+
+    async def block(page: Any) -> None:
+        # Only matching requests pause, so other requests and the cache are untouched.
+        # (Network.setBlockedURLs was accepted but did not stop navigations on Chromium 145.)
+        try:
+            cdp = await context.new_cdp_session(page)
+
+            async def refuse(event: dict[str, Any]) -> None:
+                log.info("browser_page_refused", url=str(event.get("request", {}).get("url", ""))[:200])
+                try:
+                    await cdp.send("Fetch.failRequest", {"requestId": event["requestId"], "errorReason": "BlockedByClient"})
+                except Exception as exc:
+                    log.debug("browser_refusal_not_sent", error=str(exc)[:200])
+
+            cdp.on("Fetch.requestPaused", lambda event: asyncio.ensure_future(refuse(event)))
+            await cdp.send("Fetch.enable", {"patterns": [{"urlPattern": p, "requestStage": "Request"} for p in patterns]})
+        except Exception as exc:
+            log.warning("browser_block_list_failed", error=str(exc)[:200])
+
+    await block(first_page)
+    context.on("page", lambda page: asyncio.ensure_future(block(page)))
+
 
 async def _get_browser(profile: str | None = None) -> tuple[Any, Any]:
     from rune.cloud.boundary import hosted
@@ -99,6 +132,7 @@ async def _get_browser(profile: str | None = None) -> tuple[Any, Any]:
 
             await attach(context)
             session.page = await context.new_page()
+            await _refuse_closed_pages(context, session.page)
             return session.browser, session.page
         except BaseException:
             await session.release_resources()

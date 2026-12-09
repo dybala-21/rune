@@ -389,10 +389,12 @@ class BrowserConfig(BaseModel):
 class SearchConfig(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    provider: str = "auto"  # brave | duckduckgo | browser | auto
-    # Limit browser pages used by search fallback.
-    max_concurrent: int = Field(default=3, alias="maxConcurrent")
-    native_budget: int = 5
+    # auto | off | tavily | brave | openai | anthropic | gemini | xai | azure (rune.capabilities.search.selection)
+    provider: str = "auto"
+    # Searches per day across all providers; each one can cost about a cent.
+    daily_limit: int = Field(default=100, ge=0, alias="dailyLimit")
+    # When the selected model is local: ask before sending a query to a cloud model's search, allow, or off.
+    cloud_for_local: Literal["ask", "allow", "off"] = Field(default="ask", alias="cloudForLocal")
 
 
 # Voice Configuration
