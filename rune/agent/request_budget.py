@@ -67,7 +67,7 @@ def input_estimate(params: dict) -> int:
             return {key: compact(item) for key, item in value.items()}
         return value
 
-    content = {key: compact(params[key]) for key in ("messages", "tools", "response_format", "state", "questions") if key in params}
+    content = {key: compact(params[key]) for key in ("messages", "input", "instructions", "tools", "response_format", "state", "questions") if key in params}
     if native_format := (params.get("output_config") or {}).get("format"):
         content["native_format"] = compact(native_format)
     if str(params.get("model", "")).startswith(("gemini/", "vertex_ai/gemini")):

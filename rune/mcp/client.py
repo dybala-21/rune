@@ -100,6 +100,7 @@ _SENSITIVE_ENV_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"^OPENAI_API_KEY$", re.I),
     re.compile(r"^ANTHROPIC_API_KEY$", re.I),
     re.compile(r"^BRAVE_API_KEY$", re.I),
+    re.compile(r"^TAVILY_API_KEY$", re.I),
     re.compile(r"^TELEGRAM_BOT_TOKEN$", re.I),
     re.compile(r"^DISCORD_BOT_TOKEN$", re.I),
     re.compile(r"^AWS_SECRET_ACCESS_KEY$", re.I),

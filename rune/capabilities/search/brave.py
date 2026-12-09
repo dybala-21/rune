@@ -6,12 +6,22 @@ API (requires BRAVE_API_KEY).
 
 from __future__ import annotations
 
+import asyncio
+
 import httpx
 
 from rune.capabilities.search.provider import SearchOptions, SearchProvider, SearchResult
 from rune.utils.logger import get_logger
 
 log = get_logger(__name__)
+# One lock per event loop: a lock made on one loop cannot be awaited on another.
+_locks: dict[int, asyncio.Lock] = {}
+_last_sent = 0.0
+
+
+def _brave_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    return _locks.setdefault(id(loop), asyncio.Lock())
 
 
 class BraveSearchProvider(SearchProvider):
@@ -47,12 +57,23 @@ class BraveSearchProvider(SearchProvider):
             "X-Subscription-Token": self._api_key,
         }
 
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.get(
-                "https://api.search.brave.com/res/v1/web/search",
-                params=params,
-                headers=headers,
-            )
+        # The Free plan allows one request per second (the 429 body says "rate_limit":1), and an agent
+        # often searches several queries at once: send them one at a time and wait out a 429.
+        global _last_sent  # noqa: PLW0603
+        async with _brave_lock(), httpx.AsyncClient(timeout=15.0) as client:
+            for attempt in range(3):
+                loop = asyncio.get_running_loop()
+                if (wait := _last_sent + 1.05 - loop.time()) > 0:
+                    await asyncio.sleep(wait)
+                _last_sent = loop.time()
+                resp = await client.get(
+                    "https://api.search.brave.com/res/v1/web/search",
+                    params=params,
+                    headers=headers,
+                )
+                if resp.status_code != 429 or attempt == 2:
+                    break
+                await asyncio.sleep(1.1)
             if not resp.is_success:
                 error_text = resp.text[:200]
                 raise RuntimeError(

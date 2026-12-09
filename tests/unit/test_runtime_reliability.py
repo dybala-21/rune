@@ -530,7 +530,6 @@ async def test_cleanup_failure_does_not_skip_api_or_storage(monkeypatch):
     daemon._api_server = SimpleNamespace(should_exit=False)
     daemon._cron_dispatcher = SimpleNamespace(stop=AsyncMock())
     daemon._memory_store = SimpleNamespace(close=Mock())
-    monkeypatch.setattr(daemon, "_shutdown_browser_subsystems", AsyncMock())
     monkeypatch.setattr(daemon, "_shutdown_mcp_bridge", AsyncMock())
     monkeypatch.setattr("rune.daemon.gateway.get_gateway", lambda: None)
     monkeypatch.setattr("rune.memory.manager._manager", None)

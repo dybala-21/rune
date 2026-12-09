@@ -26,6 +26,7 @@ KNOWN_CREDENTIALS: dict[str, str] = {
     "openai": "OPENAI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
     "brave": "BRAVE_API_KEY",
+    "tavily": "TAVILY_API_KEY",
     "github": "GITHUB_TOKEN",
     "gitlab": "GITLAB_TOKEN",
     "huggingface": "HF_TOKEN",

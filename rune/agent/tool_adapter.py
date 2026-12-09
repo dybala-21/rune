@@ -713,14 +713,12 @@ def _build_typed_tool(
             else:
                 # Fail closed when a background run has no approval channel.
                 log.info("capability_approval_no_channel", capability=cap_name)
+                # The executable allowlist only clears shell commands; other capabilities name their own setting.
+                hint = (" Allowlist it in safety.denyByDefault.allowedExecutables, or run with approval mode 'bypass'."
+                        if cap_name == _BASH_CAPABILITY else "")
                 result = CapabilityResult(
                     success=False,
-                    error=(
-                        f"{reason} — no approval channel in this run "
-                        f"(scheduled or headless). Allowlist it in "
-                        f"safety.denyByDefault.allowedExecutables, or run with "
-                        f"approval mode 'bypass'."
-                    ),
+                    error=f"{reason} — no approval channel in this run (scheduled or headless).{hint}",
                 )
 
             if granted:
