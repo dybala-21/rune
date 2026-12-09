@@ -1227,15 +1227,14 @@ class TestEndToEndAgentPipeline:
     """Simulate the full agent pipeline without actually calling LLM."""
 
     def test_chat_to_completion_minimal_path(self) -> None:
-        """Chat goal → 50K budget → chat tools → minimal gate → verified."""
+        """Chat goal → 150K budget → chat tools → minimal gate → verified."""
         cls = ClassificationResult(goal_type="chat", confidence=0.9, tier=2, reason="test")
         assert cls.goal_type == "chat"
 
         contract = resolve_intent_contract(cls, cls.confidence)
         assert contract.tool_requirement == "none"
 
-        budget = _BUDGET_BY_INTENT.get("chat", 50_000)
-        assert budget == 50_000
+        assert _BUDGET_BY_INTENT["chat"] == 150_000
 
         gate_input = CompletionGateInput(
             intent_resolved=True,

@@ -156,8 +156,11 @@ from rune.agent.message_utils import (
 
 # Each request resends ~13K tokens on coding runs, so these allow ~20-35 calls; 200K cut off correct
 # fixes after ~15. Runaway work stays capped by model_request_limit and the cost budget.
+# A chat answer with one search resent ~19K input per request in a live run (2026-12-06). One full
+# answer (~19K in + 25K out), a fast-lane attempt and a continuation do not fit in 50K: a requested
+# itinerary was cut mid-answer.
 _BUDGET_BY_INTENT: dict[str, int] = {
-    "chat": 50_000,
+    "chat": 150_000,
     "quick_fix": 300_000,
     "code_modify": 500_000,
     "artifact": 500_000,
@@ -167,8 +170,11 @@ _BUDGET_BY_INTENT: dict[str, int] = {
     "multi_task": 800_000,
 }
 
+# Reasoning tokens count against this cap and a model can spend all of it before writing a word;
+# OpenAI recommends reserving at least 25,000 tokens for reasoning and output
+# (https://developers.openai.com/api/docs/guides/reasoning, "Allocating space for reasoning").
 _MAX_OUTPUT_TOKENS_BY_INTENT: dict[str, int] = {
-    "chat": 4_096,
+    "chat": 25_000,
     "quick_fix": 4_096,
     "code_modify": 8_192,
     "artifact": 8_192,
