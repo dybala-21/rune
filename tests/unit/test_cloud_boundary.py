@@ -132,3 +132,32 @@ def test_hosted_loader_ignores_project_environment_and_credentials(tmp_path, mon
     assert "RUNE_TEST_INJECTED" not in load_env()
     assert loader._find_config_file() is None
     assert loader._resolve_api_keys({}).get("google_credentials_file") != str(project / "google-credentials.json")
+
+
+def test_every_tool_is_decided_for_hosting():
+    """A tool merged after the hosted list was written must not vanish from hosted VMs unnoticed
+    (watch and briefing did: built for hosting, removed by the list)."""
+    from rune.capabilities.registry import CapabilityRegistry, _register_all_capabilities
+    from rune.cloud.boundary import _TOOLS, LOCAL_ONLY
+
+    registry = CapabilityRegistry()
+    _register_all_capabilities(registry)
+    names = set(registry.list_names())
+    assert not _TOOLS & LOCAL_ONLY
+    assert names - _TOOLS - LOCAL_ONLY == set(), "decide: add it to _TOOLS or LOCAL_ONLY"
+
+
+def test_hosted_registry_keeps_watch_and_briefing(monkeypatch):
+    from rune.capabilities.registry import (
+        CapabilityRegistry,
+        _apply_disabled_capabilities,
+        _register_all_capabilities,
+    )
+
+    monkeypatch.setenv("RUNE_CLOUD_WORKER", "1")
+    registry = CapabilityRegistry()
+    _register_all_capabilities(registry)
+    _apply_disabled_capabilities(registry)
+    kept = set(registry.list_names())
+    assert {"watch_set", "watch_list", "watch_stop", "briefing_set", "cron_create"} <= kept
+    assert not kept & {"desktop_act", "credential_save", "safety_tune"}
