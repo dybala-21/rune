@@ -14,6 +14,21 @@ _TOOLS = frozenset({
     "browser_navigate", "browser_login", "browser_open", "browser_observe", "browser_act", "browser_batch", "browser_extract",
     "browser_find", "browser_screenshot", "browser_discover_apis", "browser_workflow",
     "memory_search", "memory_save", "memory_tune", "conversation_search", "cron_create", "cron_list", "cron_update", "cron_delete", "task_start", "task_park",
+    # Built for hosting: watch opens no browser on a hosted machine (rune.watch.browse.usable), and
+    # the briefing reads headlines the host fetched (rune.briefing.news).
+    "watch_set", "watch_list", "watch_stop", "briefing_set",
+})
+# Every other registered tool, kept off a hosted machine on purpose. A tool in neither list fails
+# tests/unit/test_cloud_boundary.py, so a new tool is decided on rather than dropped without a word.
+LOCAL_ONLY = frozenset({
+    "desktop_act", "desktop_apps", "desktop_observe", "desktop_open", "desktop_phase", "desktop_wait",
+    "browser_profile", "browser_stay_evidence", "credential_save", "safety_tune",
+    "service_connect", "service_disconnect", "service_list", "service_reconnect", "service_status",
+    "managed_service_status", "managed_service_stop", "delegate_orchestrate", "delegate_task",
+    "skill_create", "skill_load", "skill_promote", "skill_search",
+    "code_analyze", "code_find_def", "code_find_refs", "code_impact", "project_map", "file_query",
+    "document_bundle", "document_bundle_inspect", "document_create", "document_preview", "document_read",
+    "table_requirements", "table_verify",
 })
 
 
